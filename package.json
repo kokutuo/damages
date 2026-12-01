@@ -6,7 +6,8 @@
     "serve": "vue-cli-service serve",
     "build": "vue-cli-service build",
     "lint": "vue-cli-service lint",
-    "deploy": "bash deploy.sh"
+    "deploy": "bash deploy.sh",
+    "update:lpr": "node scripts/update-lpr.js"
   },
   "dependencies": {
     "core-js": "^3.6.5",
