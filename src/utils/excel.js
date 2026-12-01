@@ -51,15 +51,15 @@ function exportExcel(json, name, header) {
   // 设置行高为20
   ws["!rows"] = Array.from({ length: data.length }, () => ({ hpt: 20 }));
 
-  // 设置A到F列的对齐方式为水平垂直居中
-  for (let col = 0; col < 6; col++) {
-    ws[col + "1"] = { alignment: { horizontal: "center", vertical: "center" } };
-  }
+  // 注：SheetJS 社区版不支持写入单元格样式（alignment 等），
+  // 原先 ws[col + "1"] 生成的还是 "01" 这类非法地址，属于无效代码，已移除
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "SheetJS");
   /* generate file and send to client */
-  XLSX.writeFile(wb, name + ".xlsx");
+  // 幂等处理：调用方已带 .xlsx 后缀时不再重复追加，避免出现 .xlsx.xlsx
+  const fileName = /\.xlsx$/i.test(name) ? name : name + ".xlsx";
+  XLSX.writeFile(wb, fileName);
 }
 
 /**

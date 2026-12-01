@@ -88,15 +88,32 @@ export default {
   },
   methods: {
     onSubmit() {
+      if (!this.validateForm()) return;
+
       let res = [];
-      let validLpr = this.lprArr.filter((item) => {
+      // 区间内的报价：起息日（不含）之后、截止日（含）之前发生调整的 LPR
+      let withinRange = this.lprArr.filter((item) => {
         return (
           Dayjs(item.date).isSameOrBefore(Dayjs(this.formData.endDate)) &&
-          Dayjs(item.date).isSameOrAfter(
-            Dayjs(this.formData.startDate).subtract(30, "day")
-          )
+          Dayjs(item.date).isAfter(Dayjs(this.formData.startDate))
         );
       });
+      // 起息日当天适用的报价：起息日之前（含当天）最近的一次 LPR
+      let initialLpr = this.lprArr.find((item) => {
+        return Dayjs(item.date).isSameOrBefore(Dayjs(this.formData.startDate));
+      });
+
+      if (!initialLpr) {
+        this.$message.error({
+          message: "起息日早于 LPR 数据的最早记录，无法计算",
+          duration: 2000,
+        });
+        this.tableData = [];
+        return;
+      }
+
+      // lprArr 按日期倒序，initialLpr 早于区间内报价，追加在末尾后仍为倒序
+      let validLpr = [...withinRange, initialLpr];
       for (let i = validLpr.length - 1; i >= 0; i--) {
         const element = validLpr[i];
 
@@ -106,7 +123,12 @@ export default {
           lpr = "", //lpr
           interest = ""; //利息
 
-        if (i === validLpr.length - 1) {
+        if (validLpr.length === 1) {
+          // 整个区间只有一条适用报价，全程按该利率计算（含截止日当天）
+          days = this.diff(this.formData.endDate, this.formData.startDate) + 1;
+          start = this.formData.startDate;
+          end = this.formData.endDate;
+        } else if (i === validLpr.length - 1) {
           days = this.diff(validLpr[i - 1].date, this.formData.startDate);
           start = this.formData.startDate;
           end = Dayjs(validLpr[i - 1].date)
@@ -198,6 +220,36 @@ export default {
       );
     },
 
+    validateForm() {
+      const { total, startDate, endDate, rate } = this.formData;
+      if (total === null || total === "" || Number(total) <= 0) {
+        this.$message.warning({ message: "请输入正确的本金", duration: 1500 });
+        return false;
+      }
+      if (!startDate || !endDate) {
+        this.$message.warning({
+          message: "请选择利息起算日期和终止日期",
+          duration: 1500,
+        });
+        return false;
+      }
+      if (Dayjs(startDate).isAfter(Dayjs(endDate))) {
+        this.$message.warning({
+          message: "利息起算日期不能晚于终止日期",
+          duration: 1500,
+        });
+        return false;
+      }
+      if (rate === null || rate === "" || Number(rate) <= 0) {
+        this.$message.warning({
+          message: "请输入正确的 lpr 倍率",
+          duration: 1500,
+        });
+        return false;
+      }
+      return true;
+    },
+
     getSummaries(param) {
       const { columns, data } = param;
       const sums = [];
@@ -239,7 +291,9 @@ export default {
     },
 
     round(x, pre = 2) {
-      return (Math.round(x * (10 ^ pre)) / (10 ^ pre)).toFixed(pre);
+      // 注意：^ 是按位异或而非乘方，必须使用 Math.pow 计算 10 的 pre 次方
+      const factor = Math.pow(10, pre);
+      return (Math.round(x * factor) / factor).toFixed(pre);
     },
 
     diff(date1, date2) {
