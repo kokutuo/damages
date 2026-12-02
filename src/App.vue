@@ -62,6 +62,7 @@
 /* eslint-disable */
 import Excel from "./utils/excel";
 import Dayjs from "dayjs";
+import { calculateInterest, validateFormData, round } from "./engine";
 
 export default {
   name: "App",
@@ -80,96 +81,35 @@ export default {
     };
   },
   mounted() {
+    // dayjs 插件已在 engine/date.js 中统一初始化
     this.lprArr = require("./assets/lpr.json");
-    var isSameOrBefore = require("dayjs/plugin/isSameOrBefore");
-    Dayjs.extend(isSameOrBefore);
-    var isSameOrAfter = require("dayjs/plugin/isSameOrAfter");
-    Dayjs.extend(isSameOrAfter);
   },
   methods: {
     onSubmit() {
-      if (!this.validateForm()) return;
+      const validation = validateFormData(this.formData);
+      if (!validation.valid) {
+        this.$message.warning({
+          message: validation.message,
+          duration: 1500,
+        });
+        return;
+      }
 
-      let res = [];
-      // 区间内的报价：起息日（不含）之后、截止日（含）之前发生调整的 LPR
-      let withinRange = this.lprArr.filter((item) => {
-        return (
-          Dayjs(item.date).isSameOrBefore(Dayjs(this.formData.endDate)) &&
-          Dayjs(item.date).isAfter(Dayjs(this.formData.startDate))
-        );
-      });
-      // 起息日当天适用的报价：起息日之前（含当天）最近的一次 LPR
-      let initialLpr = this.lprArr.find((item) => {
-        return Dayjs(item.date).isSameOrBefore(Dayjs(this.formData.startDate));
+      const result = calculateInterest({
+        lprArr: this.lprArr,
+        form: this.formData,
       });
 
-      if (!initialLpr) {
+      if (!result.ok) {
         this.$message.error({
-          message: "起息日早于 LPR 数据的最早记录，无法计算",
+          message: result.message,
           duration: 2000,
         });
         this.tableData = [];
         return;
       }
 
-      // lprArr 按日期倒序，initialLpr 早于区间内报价，追加在末尾后仍为倒序
-      let validLpr = [...withinRange, initialLpr];
-      for (let i = validLpr.length - 1; i >= 0; i--) {
-        const element = validLpr[i];
-
-        let days = 0, //间隔天数
-          start = "", // 起算日期
-          end = "", //截至日期
-          lpr = "", //lpr
-          interest = ""; //利息
-
-        if (validLpr.length === 1) {
-          // 整个区间只有一条适用报价，全程按该利率计算（含截止日当天）
-          days = this.diff(this.formData.endDate, this.formData.startDate) + 1;
-          start = this.formData.startDate;
-          end = this.formData.endDate;
-        } else if (i === validLpr.length - 1) {
-          days = this.diff(validLpr[i - 1].date, this.formData.startDate);
-          start = this.formData.startDate;
-          end = Dayjs(validLpr[i - 1].date)
-            .subtract(1, "day")
-            .format("YYYY-MM-DD");
-        } else if (i === 0) {
-          days = this.diff(this.formData.endDate, element.date) + 1;
-          start = element.date;
-          end = this.formData.endDate;
-        } else {
-          days = this.diff(validLpr[i - 1].date, element.date);
-          start = element.date;
-          end = Dayjs(validLpr[i - 1].date)
-            .subtract(1, "day")
-            .format("YYYY-MM-DD");
-        }
-
-        lpr = element[this.formData.lprY];
-
-        interest =
-          (Number(this.formData.total) *
-            Number(days) *
-            Number(lpr) *
-            Number(this.formData.rate)) /
-          365 /
-          100;
-
-        res.push({
-          total: this.formData.total,
-          start,
-          end,
-          days,
-          lpr,
-          interest,
-        });
-      }
-      console.log(
-        "🚀 ~ file: App.vue:86 ~ onSubmit ~ res:",
-        JSON.stringify(res)
-      );
-      this.tableData = this.mergeLPR(res);
+      this.tableData = result.segments;
     },
 
     exportExcel() {
@@ -220,36 +160,6 @@ export default {
       );
     },
 
-    validateForm() {
-      const { total, startDate, endDate, rate } = this.formData;
-      if (total === null || total === "" || Number(total) <= 0) {
-        this.$message.warning({ message: "请输入正确的本金", duration: 1500 });
-        return false;
-      }
-      if (!startDate || !endDate) {
-        this.$message.warning({
-          message: "请选择利息起算日期和终止日期",
-          duration: 1500,
-        });
-        return false;
-      }
-      if (Dayjs(startDate).isAfter(Dayjs(endDate))) {
-        this.$message.warning({
-          message: "利息起算日期不能晚于终止日期",
-          duration: 1500,
-        });
-        return false;
-      }
-      if (rate === null || rate === "" || Number(rate) <= 0) {
-        this.$message.warning({
-          message: "请输入正确的 lpr 倍率",
-          duration: 1500,
-        });
-        return false;
-      }
-      return true;
-    },
-
     getSummaries(param) {
       const { columns, data } = param;
       const sums = [];
@@ -290,30 +200,9 @@ export default {
       return sums;
     },
 
+    // 舍入逻辑已抽离至 engine/number.js，此处保留方法以兼容模板与汇总调用
     round(x, pre = 2) {
-      // 注意：^ 是按位异或而非乘方，必须使用 Math.pow 计算 10 的 pre 次方
-      const factor = Math.pow(10, pre);
-      return (Math.round(x * factor) / factor).toFixed(pre);
-    },
-
-    diff(date1, date2) {
-      return Dayjs(date1).diff(date2, "day");
-    },
-
-    mergeLPR(arr) {
-      if (arr.length === 0) return arr;
-
-      let result = [arr[0]];
-      for (let i = 1; i < arr.length; i++) {
-        if (arr[i].lpr === result[result.length - 1].lpr) {
-          result[result.length - 1].end = arr[i].end;
-          result[result.length - 1].days += arr[i].days;
-          result[result.length - 1].interest += arr[i].interest;
-        } else {
-          result.push(arr[i]);
-        }
-      }
-      return result;
+      return round(x, pre);
     },
     intFt(row) {
       return this.round(row.interest, 3);
