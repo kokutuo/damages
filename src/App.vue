@@ -69,6 +69,7 @@
     <interest-statement-dialog
       :visible.sync="statementVisible"
       :statement="statement"
+      :reconcile-report="reconcileReport"
     ></interest-statement-dialog>
   </div>
 </template>
@@ -77,7 +78,7 @@
 /* eslint-disable */
 import Excel from "./utils/excel";
 import Dayjs from "dayjs";
-import { calculateInterest, validateFormData, round, buildInterestStatement } from "./engine";
+import { calculateInterest, validateFormData, round, buildInterestStatement, reconcileInterest } from "./engine";
 import InterestStatementDialog from "./components/InterestStatementDialog.vue";
 
 export default {
@@ -105,6 +106,8 @@ export default {
       lastResult: null,
       statementVisible: false,
       statement: null,
+      // 反向核对报告（独立路径复算的自检结果），随说明书一并展示
+      reconcileReport: null,
     };
   },
   mounted() {
@@ -137,6 +140,7 @@ export default {
         });
         this.tableData = [];
         this.lastResult = null;
+        this.reconcileReport = null;
         return;
       }
 
@@ -173,6 +177,17 @@ export default {
       }
 
       this.statement = built.statement;
+
+      // 反向核对：以原始利率数据与文书模型走独立复算路径，结果随说明书展示
+      const reconciled = reconcileInterest({
+        result: this.lastResult,
+        statement: built.statement,
+        lprArr: this.lprArr,
+        benchmarkArr: this.benchmarkArr,
+        meta: { reconciledAt: Dayjs().format("YYYY-MM-DD") },
+      });
+      this.reconcileReport = reconciled.ok ? reconciled : null;
+
       this.statementVisible = true;
     },
 

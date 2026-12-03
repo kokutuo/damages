@@ -83,6 +83,51 @@
       <ol class="doc-footnotes">
         <li v-for="(note, i) in statement.footnotes" :key="i">{{ note }}</li>
       </ol>
+
+      <h2 class="doc-section">四、反向核对</h2>
+      <div v-if="reconcileReport" class="reconcile">
+        <p
+          :class="[
+            'reconcile-verdict',
+            reconcileReport.passed ? 'is-pass' : 'is-fail',
+          ]"
+        >
+          <template v-if="reconcileReport.passed">
+            反向核对通过：{{ reconcileReport.summary.passedChecks }}
+            项检查全部一致；独立复算
+            {{ reconcileReport.summary.segmentCount }} 段，最大偏差
+            {{ formatDiff(reconcileReport.summary.maxAbsDiff) }} 元。
+          </template>
+          <template v-else>
+            反向核对发现 {{ reconcileReport.summary.failedChecks }}
+            项不一致，请以下表标注项为准复核。
+          </template>
+        </p>
+        <table class="doc-table doc-reconcile">
+          <thead>
+            <tr>
+              <th style="width: 32%">核对项</th>
+              <th style="width: 14%">结论</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="c in reconcileReport.checks"
+              :key="c.id"
+              :class="rowClass(c)"
+            >
+              <td class="cell-check-label">{{ c.label }}</td>
+              <td>{{ statusText(c) }}</td>
+              <td class="cell-check-detail">{{ c.details[0] }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="reconcileReport.reconciledAt" class="reconcile-date">
+          核对日期：{{ reconcileReport.reconciledAt }}
+        </p>
+      </div>
+      <p v-else class="reconcile-empty">未提供反向核对数据。</p>
     </div>
 
     <div slot="footer" class="dialog-footer no-print">
@@ -103,6 +148,10 @@ export default {
       required: true,
     },
     statement: {
+      type: Object,
+      default: null,
+    },
+    reconcileReport: {
       type: Object,
       default: null,
     },
@@ -141,6 +190,19 @@ export default {
   methods: {
     handlePrint() {
       window.print();
+    },
+    statusText(check) {
+      if (check.skipped) return "跳过";
+      return check.passed ? "通过" : "不一致";
+    },
+    rowClass(check) {
+      if (check.skipped) return "row-skip";
+      return check.passed ? "" : "row-fail";
+    },
+    // 复算最大偏差的人性化展示：小于百万分之一元统一表述，避免科学计数法
+    formatDiff(diff) {
+      if (Math.abs(diff) < 0.000001) return "小于 0.000001";
+      return Number(diff).toFixed(6);
     },
   },
 };
@@ -283,6 +345,65 @@ export default {
   margin-bottom: 6px;
   font-size: 13px;
   color: #4e5969;
+}
+
+.reconcile-verdict {
+  margin: 8px 0 10px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.reconcile-verdict.is-pass {
+  color: #157f3b;
+  background: #e8f5ec;
+  border: 1px solid #b7e0c4;
+}
+
+.reconcile-verdict.is-fail {
+  color: #c02a26;
+  background: #fdecec;
+  border: 1px solid #f3b9b7;
+}
+
+.doc-reconcile {
+  font-size: 12px;
+}
+
+.doc-reconcile td {
+  padding: 5px 8px;
+}
+
+.cell-check-label {
+  text-align: left;
+  font-weight: 700;
+}
+
+.cell-check-detail {
+  text-align: left;
+  color: #4e5969;
+}
+
+.doc-reconcile .row-fail td {
+  background: #fdecec;
+  color: #c02a26;
+  font-weight: 700;
+}
+
+.doc-reconcile .row-skip td {
+  color: #86909c;
+}
+
+.reconcile-date {
+  text-align: right;
+  font-size: 12px;
+  color: #86909c;
+  margin: 8px 0 0;
+}
+
+.reconcile-empty {
+  color: #86909c;
+  font-size: 13px;
 }
 </style>
 

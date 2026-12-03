@@ -45,6 +45,11 @@ export {
   describeRateKind,
   describeConvention,
 } from "./document.js";
+export {
+  reconcileInterest,
+  evaluateFormulaText,
+  CHECK_ID,
+} from "./reconcile.js";
 
 /**
  * 高层入口：表单数据 + 利率数据 → 分段计息结果。
