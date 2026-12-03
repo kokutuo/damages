@@ -34,7 +34,8 @@ export function selectApplicableLpr(lprArr, startDate, endDate) {
 
 /**
  * 合并利率相同的相邻分段：截止日期后移、天数与利息累加。
- * 注意：与历史实现一致，会就地修改数组元素（首元素即入参数组首元素）。
+ * 纯函数：不修改入参数组及其元素，返回全新的分段对象数组，
+ * 以保证调用方的粒度段（rows）与 trace 不被合并过程污染。
  * 仅适用于单利；复利下相邻段利息不满足可加性，调用方不得合并。
  * 跨利率体系（央行基准 vs LPR）的相邻段即使数值相同也不得合并，
  * 故同时要求 source 一致；无 source 字段的旧数据统一视为 LPR。
@@ -44,7 +45,7 @@ export function mergeLPR(arr) {
   if (arr.length === 0) return arr;
 
   const sourceOf = (seg) => seg.source || RATE_SOURCE.LPR;
-  const result = [arr[0]];
+  const result = [{ ...arr[0] }];
   for (let i = 1; i < arr.length; i++) {
     const last = result[result.length - 1];
     if (arr[i].lpr === last.lpr && sourceOf(arr[i]) === sourceOf(last)) {
@@ -52,7 +53,7 @@ export function mergeLPR(arr) {
       last.days += arr[i].days;
       last.interest += arr[i].interest;
     } else {
-      result.push(arr[i]);
+      result.push({ ...arr[i] });
     }
   }
   return result;

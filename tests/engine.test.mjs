@@ -269,6 +269,65 @@ test("真实 lpr.json: 字段完整、严格倒序、2024 全年分段合计 366
   assert.equal(totalDays, 366);
 });
 
+// 22. 相邻同利率段合并不得污染粒度 rows，且四方利息守恒
+// 回归：mergeLPR 曾就地改写 rows 元素，随后 trace.totalInterest 对被污染的
+// rows 求和，导致同利率相邻段利息被重复计入、合计虚高（反向核对首次捕获）。
+test("mergeLPR 纯函数化: 粒度 rows 不被污染，rows/segments/trace 四方守恒", () => {
+  // 两组相邻同利率：3.55 连两个月、3.45 连两个月
+  const lprSame = [
+    { date: "2024-03-20", oneY: "3.45", fiveY: "4.00" },
+    { date: "2024-02-20", oneY: "3.45", fiveY: "4.00" },
+    { date: "2024-01-20", oneY: "3.55", fiveY: "4.10" },
+    { date: "2023-12-20", oneY: "3.55", fiveY: "4.10" },
+  ];
+  const r = buildSegments({
+    lprArr: lprSame,
+    total: 100000,
+    startDate: "2024-01-01",
+    endDate: "2024-04-30",
+    rate: 1,
+    lprY: "oneY",
+  });
+  assert.equal(r.ok, true);
+
+  // 粒度段保持 4 段且不被合并过程改写：首段仍是 19 天（旧 bug 会被累加成 50）
+  assert.equal(r.rows.length, 4);
+  assert.equal(r.rows[0].days, 19);
+  assert.equal(r.rows[1].days, 31);
+  assert.equal(r.rows[2].days, 29);
+  assert.equal(r.rows[3].days, 42);
+  const rowDays = r.rows.reduce((s, x) => s + x.days, 0);
+  assert.equal(rowDays, 121);
+
+  // 合并视图仅 2 段，天数同样守恒
+  assert.equal(r.segments.length, 2);
+  assert.equal(r.segments[0].days, 50);
+  assert.equal(r.segments[1].days, 71);
+  assert.equal(
+    r.segments.reduce((s, x) => s + x.days, 0),
+    121
+  );
+
+  // 独立手算：3.55 占 50 天 + 3.45 占 71 天
+  const expected =
+    (100000 * 50 * 3.55) / 365 / 100 + (100000 * 71 * 3.45) / 365 / 100;
+  assert.ok(approx(expected, 1157.3972602739726));
+
+  // 四方利息必须完全守恒（旧 bug 下 trace.totalInterest 会虚高）
+  const rowInterest = r.rows.reduce((s, x) => s + x.interest, 0);
+  const segInterest = r.segments.reduce((s, x) => s + x.interest, 0);
+  const traceInterest = r.trace.segments.reduce((s, x) => s + x.interest, 0);
+  assert.ok(approx(rowInterest, expected));
+  assert.ok(approx(segInterest, expected));
+  assert.ok(approx(traceInterest, expected));
+  assert.ok(approx(r.trace.totalInterest, expected));
+
+  // 入参对象不被修改：mergeLPR 为纯函数
+  const before = r.rows.map((x) => x.days);
+  mergeLPR(r.rows);
+  assert.deepEqual(r.rows.map((x) => x.days), before);
+});
+
 // —— 测试辅助函数 ——
 function withinRangeDates(result) {
   return result.withinRange.map((x) => x.date);
