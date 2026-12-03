@@ -15,6 +15,20 @@ export {
   isBeforeLprReform,
 } from "./benchmark.js";
 export {
+  DOUBLE_DEBT_DAILY_RATE,
+  DOUBLE_DEBT_ANNUAL_RATE_PCT,
+  LPR_CAP_MULTIPLIER,
+  SALES_SURCHARGE_MIN,
+  SALES_SURCHARGE_MAX,
+  DEFAULT_SALES_SURCHARGE,
+  LEGAL_BASIS,
+  calcDoubleDebtInterest,
+  getLprFourTimesCap,
+  calcLprCapInterest,
+  evaluatePrivateLendingRate,
+  calcSalesContractOverdueInterest,
+} from "./statutory.js";
+export {
   DAY_CONVENTIONS,
   DEFAULT_DAY_OPTIONS,
   thirty360Days,
