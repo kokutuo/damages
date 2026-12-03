@@ -32,9 +32,20 @@
             <el-option label="五年期" value="fiveY"></el-option>
           </el-select>
         </el-form-item>
+        <el-divider content-position="left">文书信息（选填，仅用于计算说明书）</el-divider>
+        <el-form-item label="申请人/原告">
+          <el-input v-model="caseMeta.claimant" placeholder="留空则说明书不显示"></el-input>
+        </el-form-item>
+        <el-form-item label="被申请人/被告">
+          <el-input v-model="caseMeta.respondent" placeholder="留空则说明书不显示"></el-input>
+        </el-form-item>
+        <el-form-item label="案号">
+          <el-input v-model="caseMeta.caseNo" placeholder="如（2024）京0105民初XXXX号"></el-input>
+        </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="onSubmit">计算</el-button>
           <el-button type="primary" @click="exportExcel">导出</el-button>
+          <el-button @click="openStatement">计算说明书</el-button>
         </el-form-item>
       </el-form>
     </div>
@@ -55,6 +66,10 @@
         </el-table-column>
       </el-table>
     </div>
+    <interest-statement-dialog
+      :visible.sync="statementVisible"
+      :statement="statement"
+    ></interest-statement-dialog>
   </div>
 </template>
 
@@ -62,10 +77,12 @@
 /* eslint-disable */
 import Excel from "./utils/excel";
 import Dayjs from "dayjs";
-import { calculateInterest, validateFormData, round } from "./engine";
+import { calculateInterest, validateFormData, round, buildInterestStatement } from "./engine";
+import InterestStatementDialog from "./components/InterestStatementDialog.vue";
 
 export default {
   name: "App",
+  components: { InterestStatementDialog },
   data: function () {
     return {
       visible: false,
@@ -77,7 +94,17 @@ export default {
         lprY: "oneY",
         lprArr: [],
       },
+      // 计算说明书选填的案件首部信息
+      caseMeta: {
+        claimant: "",
+        respondent: "",
+        caseNo: "",
+      },
       tableData: [],
+      // 保留最近一次成功计息的完整结果（含 trace），供生成说明书使用
+      lastResult: null,
+      statementVisible: false,
+      statement: null,
     };
   },
   mounted() {
@@ -109,10 +136,44 @@ export default {
           duration: 2000,
         });
         this.tableData = [];
+        this.lastResult = null;
         return;
       }
 
       this.tableData = result.segments;
+      this.lastResult = result;
+    },
+
+    openStatement() {
+      if (!this.lastResult) {
+        this.$message.warning({
+          message: "请先进行计算",
+          duration: 1500,
+        });
+        return;
+      }
+
+      const built = buildInterestStatement({
+        result: this.lastResult,
+        form: this.formData,
+        meta: {
+          claimant: this.caseMeta.claimant,
+          respondent: this.caseMeta.respondent,
+          caseNo: this.caseMeta.caseNo,
+          generatedAt: Dayjs().format("YYYY-MM-DD"),
+        },
+      });
+
+      if (!built.ok) {
+        this.$message.error({
+          message: built.message,
+          duration: 2000,
+        });
+        return;
+      }
+
+      this.statement = built.statement;
+      this.statementVisible = true;
     },
 
     exportExcel() {

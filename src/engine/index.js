@@ -38,6 +38,13 @@ export {
   isSupportedConvention,
   simpleSegmentInterest,
 } from "./daycount.js";
+export {
+  buildInterestStatement,
+  formatMoney,
+  describeRateSource,
+  describeRateKind,
+  describeConvention,
+} from "./document.js";
 
 /**
  * 高层入口：表单数据 + 利率数据 → 分段计息结果。
