@@ -9,6 +9,12 @@ export { round } from "./number.js";
 export { selectApplicableLpr, mergeLPR, buildSegments } from "./lpr.js";
 export { validateFormData } from "./validation.js";
 export {
+  RATE_SOURCE,
+  LPR_REFORM_DATE,
+  mergeRateTimeline,
+  isBeforeLprReform,
+} from "./benchmark.js";
+export {
   DAY_CONVENTIONS,
   DEFAULT_DAY_OPTIONS,
   thirty360Days,
@@ -20,16 +26,19 @@ export {
 } from "./daycount.js";
 
 /**
- * 高层入口：表单数据 + LPR 数据 → 分段计息结果。
+ * 高层入口：表单数据 + 利率数据 → 分段计息结果。
  * @param {object} params
  * @param {Array} params.lprArr LPR 报价数组（按日期倒序）
+ * @param {Array} [params.benchmarkArr] 央行贷款基准利率数组（按日期倒序），
+ *   传入后起息日早于 2019-08-20 的区间自动衔接基准利率
  * @param {object} params.form 表单数据
  *   { total, startDate, endDate, rate, lprY, options? }
  * @returns {{ok:true, rows:Array, segments:Array, trace:object} | {ok:false, code:string, message:string}}
  */
-export function calculateInterest({ lprArr, form }) {
+export function calculateInterest({ lprArr, benchmarkArr, form }) {
   return buildSegments({
     lprArr,
+    benchmarkArr,
     total: form.total,
     startDate: form.startDate,
     endDate: form.endDate,

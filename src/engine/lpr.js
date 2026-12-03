@@ -9,6 +9,7 @@ import {
   isSupportedConvention,
   yearDenominator,
 } from "./daycount.js";
+import { mergeRateTimeline, RATE_SOURCE } from "./benchmark.js";
 
 /**
  * 选取计息区间适用的 LPR 报价。
@@ -35,17 +36,21 @@ export function selectApplicableLpr(lprArr, startDate, endDate) {
  * 合并利率相同的相邻分段：截止日期后移、天数与利息累加。
  * 注意：与历史实现一致，会就地修改数组元素（首元素即入参数组首元素）。
  * 仅适用于单利；复利下相邻段利息不满足可加性，调用方不得合并。
- * @param {Array<{total:*,start:string,end:string,days:number,lpr:string,interest:number}>} arr
+ * 跨利率体系（央行基准 vs LPR）的相邻段即使数值相同也不得合并，
+ * 故同时要求 source 一致；无 source 字段的旧数据统一视为 LPR。
+ * @param {Array<{total:*,start:string,end:string,days:number,lpr:string,interest:number,source?:string}>} arr
  */
 export function mergeLPR(arr) {
   if (arr.length === 0) return arr;
 
+  const sourceOf = (seg) => seg.source || RATE_SOURCE.LPR;
   const result = [arr[0]];
   for (let i = 1; i < arr.length; i++) {
-    if (arr[i].lpr === result[result.length - 1].lpr) {
-      result[result.length - 1].end = arr[i].end;
-      result[result.length - 1].days += arr[i].days;
-      result[result.length - 1].interest += arr[i].interest;
+    const last = result[result.length - 1];
+    if (arr[i].lpr === last.lpr && sourceOf(arr[i]) === sourceOf(last)) {
+      last.end = arr[i].end;
+      last.days += arr[i].days;
+      last.interest += arr[i].interest;
     } else {
       result.push(arr[i]);
     }
@@ -62,6 +67,8 @@ export function mergeLPR(arr) {
  *
  * @param {object} params
  * @param {Array} params.lprArr LPR 报价数组（按日期倒序）
+ * @param {Array} [params.benchmarkArr] 央行贷款基准利率数组（按日期倒序），
+ *   传入后起息日早于 2019-08-20 的区间自动衔接基准利率；缺省时仅按 LPR 计算
  * @param {*} params.total 本金
  * @param {string} params.startDate 起息日
  * @param {string} params.endDate 截止日
@@ -75,6 +82,7 @@ export function mergeLPR(arr) {
  */
 export function buildSegments({
   lprArr,
+  benchmarkArr,
   total,
   startDate,
   endDate,
@@ -100,8 +108,14 @@ export function buildSegments({
     };
   }
 
+  // 传入基准利率时合并为统一时间线（每条带来源标记）；缺省则维持纯 LPR 行为
+  const timeline =
+    Array.isArray(benchmarkArr) && benchmarkArr.length
+      ? mergeRateTimeline(lprArr, benchmarkArr)
+      : lprArr;
+
   const { withinRange, initialLpr } = selectApplicableLpr(
-    lprArr,
+    timeline,
     startDate,
     endDate
   );
@@ -110,7 +124,7 @@ export function buildSegments({
     return {
       ok: false,
       code: "NO_INITIAL_LPR",
-      message: "起息日早于 LPR 数据的最早记录，无法计算",
+      message: "起息日早于可查询的最早利率记录，无法计算",
     };
   }
 
@@ -143,6 +157,8 @@ export function buildSegments({
     }
 
     const lpr = element[lprY];
+    // 合并时间线的记录带 source；纯 LPR 旧路径无该字段，兜底为 lpr
+    const source = element.source || RATE_SOURCE.LPR;
     // 分段边界首尾相接、无重叠无缺口，统一按含截止日计数；
     // “算头不算尾”是整个计息区间的口径，只在末端分段（end === 截止日）扣减 1 天，
     // 避免对每个分段独立扣减而漏掉内部调息边界日。
@@ -158,7 +174,7 @@ export function buildSegments({
     const interest =
       (outstanding * fraction * Number(lpr) * Number(rate)) / 100;
 
-    rows.push({ total, start, end, days, lpr, interest });
+    rows.push({ total, start, end, days, lpr, interest, source });
     traceSegments.push({
       index: traceSegments.length + 1,
       start,
@@ -166,6 +182,7 @@ export function buildSegments({
       days,
       yearFraction: fraction,
       rateSourceDate: element.date,
+      rateSource: source,
       rateKind: lprY,
       rateValue: lpr,
       multiplier: Number(rate),

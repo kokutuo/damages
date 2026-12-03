@@ -83,6 +83,8 @@ export default {
   mounted() {
     // dayjs 插件已在 engine/date.js 中统一初始化
     this.lprArr = require("./assets/lpr.json");
+    // 2019-08 LPR 改革前的央行贷款基准利率，用于跨改革期分段自动衔接
+    this.benchmarkArr = require("./assets/benchmark.json");
   },
   methods: {
     onSubmit() {
@@ -97,6 +99,7 @@ export default {
 
       const result = calculateInterest({
         lprArr: this.lprArr,
+        benchmarkArr: this.benchmarkArr,
         form: this.formData,
       });
 
