@@ -75,6 +75,9 @@
           </el-descriptions-item>
           <el-descriptions-item label="法律依据">{{ doubleResult.legalBasis }}</el-descriptions-item>
         </el-descriptions>
+        <div class="stmt-actions">
+          <el-button type="success" icon="el-icon-document" @click="genDoubleStatement">生成举证说明书</el-button>
+        </div>
         <p class="tip-note">注：本功能仅计算加倍部分，一般债务利息请在主页面分段计算，两者并列、不相加。</p>
       </el-tab-pane>
 
@@ -169,6 +172,9 @@
               <span class="money-strong">{{ fmtMoney(capResult.interest.interest) }}</span>
             </el-descriptions-item>
           </el-descriptions>
+          <div class="stmt-actions">
+            <el-button type="success" icon="el-icon-document" @click="genCapStatement">生成举证说明书</el-button>
+          </div>
         </template>
       </el-tab-pane>
 
@@ -244,6 +250,9 @@
           </el-descriptions-item>
           <el-descriptions-item label="法律依据">{{ salesResult.legalBasis }}</el-descriptions-item>
         </el-descriptions>
+        <div class="stmt-actions">
+          <el-button type="success" icon="el-icon-document" @click="genSalesStatement">生成举证说明书</el-button>
+        </div>
         <p class="tip-note">注：违约行为发生在 2019-08-19 及之前的，适用央行贷款基准利率旧规则，本功能不支持。</p>
       </el-tab-pane>
     </el-tabs>
@@ -261,6 +270,9 @@ import {
   evaluatePrivateLendingRate,
   calcLprCapInterest,
   calcSalesContractOverdueInterest,
+  buildDoubleDebtStatement,
+  buildLprCapStatement,
+  buildSalesOverdueStatement,
 } from "../engine";
 
 export default {
@@ -273,6 +285,11 @@ export default {
     lprArr: {
       type: Array,
       default: () => [],
+    },
+    // 案件首部信息与生成日期，由父组件统一注入
+    meta: {
+      type: Object,
+      default: () => ({}),
     },
   },
   data() {
@@ -404,6 +421,30 @@ export default {
       }
       this.salesResult = r;
     },
+    // 构建统一文书模型并交由父组件打开预览弹窗（预览内可打印 / 导出 Word）
+    emitStatement(built) {
+      if (!built.ok) {
+        this.$message.error(built.message || "生成举证说明书失败");
+        return;
+      }
+      this.$emit("open-statement", built.statement);
+    },
+    genDoubleStatement() {
+      this.emitStatement(buildDoubleDebtStatement({ result: this.doubleResult, meta: this.meta }));
+    },
+    genCapStatement() {
+      this.emitStatement(
+        buildLprCapStatement({
+          cap: this.capResult.cap,
+          evaluation: this.capResult.evaluation,
+          interest: this.capResult.interest,
+          meta: this.meta,
+        })
+      );
+    },
+    genSalesStatement() {
+      this.emitStatement(buildSalesOverdueStatement({ result: this.salesResult, meta: this.meta }));
+    },
   },
 };
 </script>
@@ -456,5 +497,9 @@ export default {
   color: #86909c;
   font-size: 12px;
   max-width: 760px;
+}
+
+.stmt-actions {
+  margin: 4px 0 14px;
 }
 </style>

@@ -136,6 +136,9 @@
           <p class="order-note">
             冲抵顺序：实现债权的费用 → 利息 → 主债务（本金）；溢缴部分不产生负本金。
           </p>
+          <div class="stmt-actions">
+            <el-button type="success" icon="el-icon-document" @click="genStatement">生成举证说明书</el-button>
+          </div>
 
           <el-descriptions title="汇总" :column="2" border size="small" class="result-box">
             <el-descriptions-item label="初始本金(元)">{{ fmtMoney(result.summary.principal) }}</el-descriptions-item>
@@ -207,7 +210,7 @@
 </template>
 
 <script>
-import { calcRepaymentAllocation, buildRepaymentRateSchedule } from "../engine";
+import { calcRepaymentAllocation, buildRepaymentRateSchedule, buildRepaymentStatement } from "../engine";
 
 export default {
   name: "RepaymentDialog",
@@ -220,6 +223,11 @@ export default {
     timeline: {
       type: Array,
       default: () => [],
+    },
+    // 案件首部信息与生成日期，由父组件统一注入
+    meta: {
+      type: Object,
+      default: () => ({}),
     },
   },
   data() {
@@ -311,6 +319,15 @@ export default {
       const n = Number(v);
       return Number.isFinite(n) ? String(Number(n.toFixed(digits))) : "—";
     },
+    // 构建统一文书模型并交由父组件打开预览弹窗（预览内可打印 / 导出 Word）
+    genStatement() {
+      const built = buildRepaymentStatement({ result: this.result, meta: this.meta });
+      if (!built.ok) {
+        this.$message.error(built.message || "生成举证说明书失败");
+        return;
+      }
+      this.$emit("open-statement", built.statement);
+    },
   },
 };
 </script>
@@ -381,5 +398,9 @@ export default {
   font-weight: 700;
   color: #c02a26;
   font-variant-numeric: tabular-nums;
+}
+
+.stmt-actions {
+  margin: 4px 0 14px;
 }
 </style>

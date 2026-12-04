@@ -96,11 +96,19 @@
     <statutory-calc-dialog
       :visible.sync="statutoryVisible"
       :lpr-arr="lprArr"
+      :meta="statementMeta"
+      @open-statement="openStatutoryStatement"
     ></statutory-calc-dialog>
     <repayment-dialog
       :visible.sync="repaymentVisible"
       :timeline="mergedTimeline"
+      :meta="statementMeta"
+      @open-statement="openRepaymentStatement"
     ></repayment-dialog>
+    <statement-dialog
+      :visible.sync="specialStatementVisible"
+      :statement="specialStatement"
+    ></statement-dialog>
   </div>
 </template>
 
@@ -112,10 +120,11 @@ import { calculateInterest, validateFormData, round, buildInterestStatement, rec
 import InterestStatementDialog from "./components/InterestStatementDialog.vue";
 import StatutoryCalcDialog from "./components/StatutoryCalcDialog.vue";
 import RepaymentDialog from "./components/RepaymentDialog.vue";
+import StatementDialog from "./components/StatementDialog.vue";
 
 export default {
   name: "App",
-  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog },
+  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog, StatementDialog },
   data: function () {
     return {
       visible: false,
@@ -149,6 +158,11 @@ export default {
       // 法定专项计息 / 还款冲抵两个独立弹窗
       statutoryVisible: false,
       repaymentVisible: false,
+      // 通用举证文书预览弹窗（专项 / 还款冲抵共用），含打印与导出 Word
+      specialStatement: null,
+      specialStatementVisible: false,
+      // 打开文书预览时暂存来源弹窗，预览关闭后恢复（保证打印时仅一个弹窗壳）
+      statementReturnTo: null,
       // 在 data 根层声明，使 mounted 中的 JSON 赋值具备响应式（computed/弹窗 props 依赖）
       lprArr: [],
       benchmarkArr: [],
@@ -159,6 +173,25 @@ export default {
     mergedTimeline() {
       if (!this.lprArr || this.lprArr.length === 0) return [];
       return mergeRateTimeline(this.lprArr, this.benchmarkArr || []);
+    },
+    // 统一注入各举证文书的案件首部信息与生成日期
+    statementMeta() {
+      return {
+        claimant: this.caseMeta.claimant,
+        respondent: this.caseMeta.respondent,
+        caseNo: this.caseMeta.caseNo,
+        generatedAt: Dayjs().format("YYYY-MM-DD"),
+      };
+    },
+  },
+  watch: {
+    // 文书预览关闭后，恢复打开它的来源弹窗（数据仍在，组件未销毁）
+    specialStatementVisible(val) {
+      if (val || !this.statementReturnTo) return;
+      const to = this.statementReturnTo;
+      this.statementReturnTo = null;
+      if (to === "statutory") this.statutoryVisible = true;
+      else if (to === "repayment") this.repaymentVisible = true;
     },
   },
   mounted() {
@@ -240,6 +273,21 @@ export default {
       this.reconcileReport = reconciled.ok ? reconciled : null;
 
       this.statementVisible = true;
+    },
+
+    // 法定专项 / 还款冲抵文书预览：关闭来源弹窗，打开通用预览；
+    // 预览关闭后由 watch 恢复来源弹窗（组件未销毁，计算结果保留）
+    openStatutoryStatement(statement) {
+      this.specialStatement = statement;
+      this.statementReturnTo = "statutory";
+      this.statutoryVisible = false;
+      this.specialStatementVisible = true;
+    },
+    openRepaymentStatement(statement) {
+      this.specialStatement = statement;
+      this.statementReturnTo = "repayment";
+      this.repaymentVisible = false;
+      this.specialStatementVisible = true;
     },
 
     exportExcel() {

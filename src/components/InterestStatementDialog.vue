@@ -132,6 +132,9 @@
 
     <div slot="footer" class="dialog-footer no-print">
       <el-button @click="dialogVisible = false">关闭</el-button>
+      <el-button type="success" :disabled="!statement" :loading="exporting" @click="handleExportWord">
+        导出 Word
+      </el-button>
       <el-button type="primary" :disabled="!statement" @click="handlePrint">
         打印 / 另存 PDF
       </el-button>
@@ -140,6 +143,9 @@
 </template>
 
 <script>
+import { adaptStandardStatement, statementToDocxBuffer } from "../engine";
+import { downloadDocxBuffer, docxFilename } from "../utils/word";
+
 export default {
   name: "InterestStatementDialog",
   props: {
@@ -155,6 +161,9 @@ export default {
       type: Object,
       default: null,
     },
+  },
+  data() {
+    return { exporting: false };
   },
   computed: {
     dialogVisible: {
@@ -190,6 +199,24 @@ export default {
   methods: {
     handlePrint() {
       window.print();
+    },
+    async handleExportWord() {
+      if (!this.statement) return;
+      this.exporting = true;
+      try {
+        // 标准说明书模型适配为统一 schema，复用同一套 docx 渲染，原渲染/打印不动
+        const unified = adaptStandardStatement({
+          statement: this.statement,
+          reconcileReport: this.reconcileReport,
+        });
+        const buf = await statementToDocxBuffer(unified);
+        downloadDocxBuffer(buf, docxFilename(this.statement.title));
+      } catch (e) {
+        const msg = e && e.message ? e.message : String(e);
+        this.$message.error("导出 Word 失败：" + msg);
+      } finally {
+        this.exporting = false;
+      }
     },
     statusText(check) {
       if (check.skipped) return "跳过";
