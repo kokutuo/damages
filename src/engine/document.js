@@ -28,6 +28,25 @@ export function formatMoney(n) {
 }
 
 /**
+ * 利率展示规整：去除浮点运算残留噪声（如 1.1999999999999993 → "1.2"），
+ * 最多保留 6 位小数并去掉末尾无意义的零。利息计算仍使用精确浮点，此处仅用于展示。
+ * @param {number|string} n
+ * @returns {string}
+ */
+export function formatRate(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return String(n);
+  return v.toFixed(6).replace(/\.?0+$/, "");
+}
+
+/** 复算最大偏差的人性化展示：小于百万分之一元统一表述，避免科学计数法。 */
+export function formatDiff(diff) {
+  if (!Number.isFinite(Number(diff))) return "—";
+  if (Math.abs(Number(diff)) < 0.000001) return "小于 0.000001";
+  return Number(diff).toFixed(6);
+}
+
+/**
  * 利率来源体系的中文名称（用于分段明细与脚注）。
  * @param {string} source RATE_SOURCE.lpr / RATE_SOURCE.benchmark
  */
@@ -196,6 +215,509 @@ export function buildInterestStatement({ result, form, meta = {} }) {
         totalInterest,
         totalInterestText: formatMoney(totalInterest),
       },
+      footnotes,
+    },
+  };
+}
+
+/**
+ * 将标准利息计算说明书模型（buildInterestStatement 输出，含反向核对报告）
+ * 适配为统一文书 schema，供通用 StatementDialog 渲染与 docx 导出 Word。
+ * 仅做字段映射，不改动原模型，标准说明书渲染/打印保持零回归。
+ * @param {object} params
+ * @param {object} params.statement buildInterestStatement 成功结果的 statement
+ * @param {object} [params.reconcileReport] reconcileInterest 的结果
+ * @returns {object} 统一 schema 文书 { title, generatedAt, case, sections[] }
+ */
+export function adaptStandardStatement({ statement, reconcileReport }) {
+  const sections = [];
+
+  // 一、计算要素
+  sections.push({ heading: "一、计算要素", type: "params", items: statement.parameters || [] });
+
+  // 二、分段计算明细
+  const segColumns = [
+    { key: "index", label: "序号", align: "center" },
+    { key: "start", label: "起算日期" },
+    { key: "end", label: "截止日期" },
+    { key: "days", label: "天数", align: "center" },
+    { key: "rateSourceLabel", label: "利率来源" },
+    { key: "rateSourceDateText", label: "公布日期" },
+    { key: "rateValue", label: "年利率(%)", align: "center" },
+    { key: "multiplierText", label: "倍率", align: "center" },
+    { key: "formula", label: "计算算式" },
+    { key: "interestText", label: "利息(元)", align: "right" },
+  ];
+  const totals = statement.totals || {};
+  const segRows = (statement.segments || []).map((s) => ({
+    index: s.index,
+    start: s.start,
+    end: s.end,
+    days: s.days,
+    rateSourceLabel: s.rateSourceLabel,
+    rateSourceDateText: s.rateSourceDate || "—",
+    rateValue: s.rateValue,
+    multiplierText: `× ${s.multiplier}`,
+    formula: s.formula,
+    interestText: s.interestText,
+  }));
+  segRows.push({
+    index: "合计",
+    start: "",
+    end: "",
+    days: totals.totalDays,
+    rateSourceLabel: "",
+    rateSourceDateText: "",
+    rateValue: "",
+    multiplierText: "",
+    formula: "",
+    interestText: totals.totalInterestText,
+  });
+  sections.push({ heading: "二、分段计算明细", type: "table", columns: segColumns, rows: segRows });
+
+  // 三、说明与依据
+  sections.push({ heading: "三、说明与依据", type: "text", lines: statement.footnotes || [] });
+
+  // 四、反向核对
+  if (reconcileReport && reconcileReport.ok !== false) {
+    const r = reconcileReport;
+    const summary = r.summary || {};
+    const verdictLine = r.passed
+      ? `反向核对通过：${summary.passedChecks} 项检查全部一致；独立复算 ${summary.segmentCount} 段，最大偏差 ${formatDiff(
+          summary.maxAbsDiff
+        )} 元。`
+      : `反向核对发现 ${summary.failedChecks} 项不一致，请以下表标注项为准复核。`;
+    const lines = [verdictLine];
+    if (r.reconciledAt) lines.push(`核对日期：${r.reconciledAt}`);
+    sections.push({ heading: "四、反向核对", type: "text", lines });
+    const checkColumns = [
+      { key: "label", label: "核对项" },
+      { key: "status", label: "结论", align: "center" },
+      { key: "detail", label: "说明" },
+    ];
+    const checkRows = (r.checks || []).map((c) => ({
+      label: c.label,
+      status: c.skipped ? "跳过" : c.passed ? "通过" : "不一致",
+      detail: (c.details && c.details[0]) || "",
+    }));
+    sections.push({ type: "table", columns: checkColumns, rows: checkRows });
+  } else {
+    sections.push({ heading: "四、反向核对", type: "text", lines: ["未提供反向核对数据。"] });
+  }
+
+  return {
+    title: statement.title,
+    generatedAt: statement.generatedAt,
+    case: statement.case || {},
+    sections,
+  };
+}
+
+/* =========================================================================
+ * 专项举证文书（S1-3 法定专项 + S1-4 还款冲抵）
+ * 统一输出 schema：{ title, generatedAt, case, sections[], footnotes }
+ *   section.type = "params" : items [{label, value, strong?}]   两列要素表
+ *   section.type = "table"  : columns [{key,label,width?,align?}] rows [{...}]
+ *   section.type = "text"   : lines [string]                    段落文本
+ * 渲染与 Word 导出由组件层负责；本层纯函数、零浏览器依赖，可 Node 单测。
+ * ========================================================================= */
+
+/** 从 meta 中提取非空的案件首部信息（与标准说明书一致）。 */
+function buildCaseInfo(meta = {}) {
+  const caseInfo = {};
+  if (!isBlank(meta.claimant)) caseInfo.claimant = String(meta.claimant).trim();
+  if (!isBlank(meta.respondent)) caseInfo.respondent = String(meta.respondent).trim();
+  if (!isBlank(meta.caseNo)) caseInfo.caseNo = String(meta.caseNo).trim();
+  return caseInfo;
+}
+
+function generatedAtOf(meta = {}) {
+  return isBlank(meta.generatedAt) ? null : String(meta.generatedAt).trim();
+}
+
+/** 通用免责声明（所有文书共用的最后一条脚注）。 */
+const DISCLAIMER_FOOTNOTE =
+  "本说明书仅为利息计算过程的辅助说明，不构成法律意见，最终金额以人民法院生效裁判认定为准。";
+
+/**
+ * S1-3-1：迟延履行加倍部分债务利息计算说明书。
+ * @param {object} params
+ * @param {object} params.result calcDoubleDebtInterest 的成功结果
+ * @param {object} [params.meta]
+ */
+export function buildDoubleDebtStatement({ result, meta = {} }) {
+  if (!result || result.ok === false) {
+    return { ok: false, code: "INVALID_RESULT", message: "加倍利息计算结果无效" };
+  }
+  const trace = result.trace || {};
+  const convention = trace.basis || "ACT/365";
+  const parameters = [
+    { label: "未清偿金钱债务（元）", value: formatMoney(result.principal) },
+    { label: "履行期间届满之日", value: result.startDate },
+    { label: "履行完毕之日", value: result.endDate },
+    { label: "迟延履行天数", value: `${result.days} 天` },
+    { label: "日利率", value: "万分之一点七五" },
+    { label: "折算年化利率", value: `${formatRate(result.annualRatePct)}%` },
+    { label: "计息惯例", value: describeConvention(convention) },
+    {
+      label: "截止日是否计入",
+      value: trace.includeEndDate === false ? "否（算头不算尾）" : "是（含截止日）",
+    },
+  ];
+  const detailColumns = [
+    { key: "start", label: "起算日期" },
+    { key: "end", label: "截止日期" },
+    { key: "days", label: "天数", align: "center" },
+    { key: "dailyRate", label: "日利率", align: "center" },
+    { key: "formula", label: "代入算式" },
+    { key: "interest", label: "加倍部分利息（元）", align: "right" },
+  ];
+  const detailRows = [
+    {
+      start: result.startDate,
+      end: result.endDate,
+      days: result.days,
+      dailyRate: "0.000175",
+      formula: result.formula,
+      interest: formatMoney(result.interest),
+    },
+  ];
+  const resultParams = [
+    { label: "加倍部分债务利息合计（元）", value: formatMoney(result.interest), strong: true },
+  ];
+  const footnotes = [
+    `法律依据：${result.legalBasis}。`,
+    "注：本说明书仅计算迟延履行期间的加倍部分债务利息；一般债务利息应依生效法律文书确定的方法另行计算，二者并列、不得在本说明书内相加。",
+    "舍入说明：金额按四舍五入保留两位小数展示。",
+    DISCLAIMER_FOOTNOTE,
+  ];
+  return {
+    ok: true,
+    statement: {
+      title: "迟延履行加倍部分债务利息计算说明书",
+      generatedAt: generatedAtOf(meta),
+      case: buildCaseInfo(meta),
+      sections: [
+        { heading: "一、计算要素", type: "params", items: parameters },
+        { heading: "二、计算明细", type: "table", columns: detailColumns, rows: detailRows },
+        { heading: "三、计算结果", type: "params", items: resultParams },
+        { heading: "四、说明与依据", type: "text", lines: footnotes },
+      ],
+      footnotes,
+    },
+  };
+}
+
+/**
+ * S1-3-2：民间借贷四倍 LPR 司法保护上限说明书。
+ * @param {object} params
+ * @param {object} params.cap getLprFourTimesCap 的成功结果（必填）
+ * @param {object} [params.evaluation] evaluatePrivateLendingRate 的成功结果（选填）
+ * @param {object} [params.interest] calcLprCapInterest 的成功结果（选填）
+ * @param {object} [params.meta]
+ */
+export function buildLprCapStatement({ cap, evaluation, interest, meta = {} }) {
+  if (!cap || cap.ok === false) {
+    return { ok: false, code: "INVALID_RESULT", message: "四倍 LPR 上限结果无效" };
+  }
+  const sections = [];
+
+  // 一、计算要素
+  const baseParams = [
+    { label: "合同成立日期", value: cap.contractDate },
+    { label: "适用一年期 LPR 公布日", value: cap.sourceDate },
+    { label: "适用一年期 LPR", value: `${formatRate(cap.oneYearLpr)}%` },
+    { label: "司法保护上限（× 4，固定年化）", value: `${formatRate(cap.capRatePct)}%`, strong: true },
+  ];
+  if (evaluation && evaluation.ok !== false) {
+    baseParams.push({ label: "约定年化利率", value: `${formatRate(evaluation.agreedRatePct)}%` });
+  }
+  if (interest && interest.ok !== false) {
+    baseParams.push({ label: "计息本金（元）", value: formatMoney(interest.principal) });
+    baseParams.push({ label: "计息起算日期", value: interest.startDate });
+    baseParams.push({ label: "计息截止日期", value: interest.endDate });
+  }
+  sections.push({ heading: "一、计算要素", type: "params", items: baseParams });
+
+  // 二、约定利率合规判定（选填）
+  if (evaluation && evaluation.ok !== false) {
+    sections.push({
+      heading: "二、约定利率合规判定",
+      type: "params",
+      items: [
+        { label: "约定年化利率", value: `${formatRate(evaluation.agreedRatePct)}%` },
+        { label: "司法保护上限", value: `${formatRate(evaluation.capRatePct)}%` },
+        {
+          label: "判定结论",
+          value: evaluation.withinCap ? "未超过保护上限，受司法保护" : "超过保护上限，超出部分不予保护",
+          strong: true,
+        },
+        ...(evaluation.withinCap
+          ? []
+          : [{ label: "超出幅度", value: `${formatRate(evaluation.excessRatePct)}%` }]),
+      ],
+    });
+  }
+
+  // 三、按上限利率计息（选填）
+  if (interest && interest.ok !== false) {
+    const trace = interest.trace || {};
+    sections.push({
+      heading: evaluation && evaluation.ok !== false ? "三、按保护上限利率计息" : "二、按保护上限利率计息",
+      type: "table",
+      columns: [
+        { key: "start", label: "起算日期" },
+        { key: "end", label: "截止日期" },
+        { key: "days", label: "天数", align: "center" },
+        { key: "rate", label: "适用年利率", align: "center" },
+        { key: "formula", label: "代入算式" },
+        { key: "interest", label: "利息（元）", align: "right" },
+      ],
+      rows: [
+        {
+          start: interest.startDate,
+          end: interest.endDate,
+          days: interest.days,
+          rate: `${formatRate(interest.capRatePct)}%`,
+          formula: interest.formula,
+          interest: formatMoney(interest.interest),
+        },
+      ],
+    });
+    sections.push({
+      heading: "计算结果",
+      type: "params",
+      items: [{ label: "按上限利率计算利息合计（元）", value: formatMoney(interest.interest), strong: true }],
+    });
+    // 仅在有计息段时附加口径说明
+    sections.push({
+      heading: "说明与依据",
+      type: "text",
+      lines: [
+        `法律依据：${cap.legalBasis}。`,
+        `计算口径：按合同成立时（${cap.contractDate}）一年期 LPR（${formatRate(cap.oneYearLpr)}%，公布日 ${cap.sourceDate}）的四倍（${formatRate(cap.capRatePct)}%）作为固定年化利率对整段计息，不随后续 LPR 调整分段；利息 = 本金 × 天数 × 年利率（%）÷ ${yearDenominator(trace.basis || "ACT/365")} ÷ 100。`,
+        "舍入说明：金额按四舍五入保留两位小数展示。",
+        DISCLAIMER_FOOTNOTE,
+      ],
+    });
+  } else {
+    sections.push({
+      heading: evaluation && evaluation.ok !== false ? "三、说明与依据" : "二、说明与依据",
+      type: "text",
+      lines: [
+        `法律依据：${cap.legalBasis}。`,
+        `上限确定：合同成立时（${cap.contractDate}）一年期 LPR 为 ${formatRate(cap.oneYearLpr)}%（公布日 ${cap.sourceDate}），其四倍即 ${formatRate(cap.capRatePct)}% 为司法保护上限；该上限为固定利率，不随后续 LPR 调整而变化。`,
+        "舍入说明：金额按四舍五入保留两位小数展示。",
+        DISCLAIMER_FOOTNOTE,
+      ],
+    });
+  }
+
+  return {
+    ok: true,
+    statement: {
+      title: "民间借贷四倍 LPR 司法保护上限说明书",
+      generatedAt: generatedAtOf(meta),
+      case: buildCaseInfo(meta),
+      sections,
+      footnotes: sections[sections.length - 1].lines,
+    },
+  };
+}
+
+/**
+ * S1-3-3：买卖合同逾期付款损失计算说明书。
+ * @param {object} params
+ * @param {object} params.result calcSalesContractOverdueInterest 的成功结果
+ * @param {object} [params.meta]
+ */
+export function buildSalesOverdueStatement({ result, meta = {} }) {
+  if (!result || result.ok === false) {
+    return { ok: false, code: "INVALID_RESULT", message: "买卖加计计算结果无效" };
+  }
+  const trace = result.trace || {};
+  const convention = trace.basis || "ACT/365";
+  const parameters = [
+    { label: "逾期未付价款（元）", value: formatMoney(result.principal) },
+    { label: "违约行为发生日", value: result.breachDate },
+    { label: "适用一年期 LPR 公布日", value: result.sourceDate },
+    { label: "适用一年期 LPR", value: `${formatRate(result.oneYearLpr)}%` },
+    { label: "加计比例", value: `${Math.round(result.surcharge * 100)}%` },
+    { label: "加计后年化利率", value: `${formatRate(result.annualRatePct)}%`, strong: true },
+    { label: "逾期计息起算日", value: result.startDate },
+    { label: "逾期计息截止日", value: result.endDate },
+    { label: "计息天数", value: `${result.days} 天` },
+    { label: "计息惯例", value: describeConvention(convention) },
+    {
+      label: "截止日是否计入",
+      value: trace.includeEndDate === false ? "否（算头不算尾）" : "是（含截止日）",
+    },
+  ];
+  const footnotes = [
+    `法律依据：${result.legalBasis}。`,
+    `利率派生：以违约行为发生时（${result.breachDate}）一年期 LPR ${formatRate(result.oneYearLpr)}%（公布日 ${result.sourceDate}）为基础，加计 ${Math.round(
+      result.surcharge * 100
+    )}%，得年化利率 ${formatRate(result.annualRatePct)}%（${trace.derivation || ""}）。`,
+    `计算口径：利息 = 本金 × 天数 × 年利率（%）÷ ${yearDenominator(convention)} ÷ 100。`,
+    "舍入说明：金额按四舍五入保留两位小数展示。",
+    DISCLAIMER_FOOTNOTE,
+  ];
+  return {
+    ok: true,
+    statement: {
+      title: "买卖合同逾期付款损失计算说明书",
+      generatedAt: generatedAtOf(meta),
+      case: buildCaseInfo(meta),
+      sections: [
+        { heading: "一、计算要素", type: "params", items: parameters },
+        {
+          heading: "二、计算明细",
+          type: "table",
+          columns: [
+            { key: "start", label: "起算日期" },
+            { key: "end", label: "截止日期" },
+            { key: "days", label: "天数", align: "center" },
+            { key: "rate", label: "年利率", align: "center" },
+            { key: "formula", label: "代入算式" },
+            { key: "interest", label: "逾期付款损失（元）", align: "right" },
+          ],
+          rows: [
+            {
+              start: result.startDate,
+              end: result.endDate,
+              days: result.days,
+              rate: `${formatRate(result.annualRatePct)}%`,
+              formula: result.formula,
+              interest: formatMoney(result.interest),
+            },
+          ],
+        },
+        {
+          heading: "三、计算结果",
+          type: "params",
+          items: [{ label: "逾期付款损失合计（元）", value: formatMoney(result.interest), strong: true }],
+        },
+        { heading: "四、说明与依据", type: "text", lines: footnotes },
+      ],
+      footnotes,
+    },
+  };
+}
+
+/** 还款冲抵分段利率来源的简短标签。 */
+function shortSourceLabel(source) {
+  if (source === "benchmark") return "央行基准";
+  if (source === "lpr") return "LPR";
+  return "—";
+}
+
+/**
+ * S1-4：分期还款冲抵计算说明书（《民法典》第五百六十一条）。
+ * @param {object} params
+ * @param {object} params.result calcRepaymentAllocation 的成功结果
+ * @param {object} [params.meta]
+ */
+export function buildRepaymentStatement({ result, meta = {} }) {
+  if (!result || result.ok === false) {
+    return { ok: false, code: "INVALID_RESULT", message: "还款冲抵计算结果无效" };
+  }
+  const s = result.summary;
+  const trace = result.trace || {};
+  const convention = trace.convention || "ACT/365";
+
+  const parameters = [
+    { label: "初始本金（元）", value: formatMoney(s.principal) },
+    { label: "起息日", value: s.startDate },
+    { label: "截止日", value: s.endDate },
+    { label: "计息惯例", value: describeConvention(convention) },
+    {
+      label: "截止日是否计入",
+      value: trace.includeEndDate === false ? "否（算头不算尾）" : "是（含截止日）",
+    },
+    { label: "还款笔数", value: `${trace.paymentCount ?? result.allocations.length} 笔` },
+    { label: "费用笔数", value: `${trace.expenseCount ?? 0} 笔` },
+  ];
+
+  const summaryItems = [
+    { label: "累计还款（元）", value: formatMoney(s.totalRepaid) },
+    { label: "累计费用（元）", value: formatMoney(s.totalExpense) },
+    { label: "累计计提利息（元）", value: formatMoney(s.totalInterestAccrued) },
+    { label: "已清偿费用（元）", value: formatMoney(s.expenseSettled) },
+    { label: "未付费用（元）", value: formatMoney(s.expenseOutstanding) },
+    { label: "已清偿利息（元）", value: formatMoney(s.interestSettled) },
+    { label: "未付利息（元）", value: formatMoney(s.interestOutstanding) },
+    { label: "已清偿本金（元）", value: formatMoney(s.principalSettled) },
+    { label: "剩余本金（元）", value: formatMoney(s.principalOutstanding), strong: true },
+    ...(s.totalOverpayment > 0
+      ? [{ label: "溢缴（元）", value: formatMoney(s.totalOverpayment) }]
+      : []),
+  ];
+
+  const allocColumns = [
+    { key: "index", label: "序号", align: "center" },
+    { key: "date", label: "还款日" },
+    { key: "amount", label: "还款额（元）", align: "right" },
+    { key: "toExpense", label: "冲费用（元）", align: "right" },
+    { key: "toInterest", label: "冲利息（元）", align: "right" },
+    { key: "toPrincipal", label: "冲本金（元）", align: "right" },
+    { key: "overpayment", label: "溢缴（元）", align: "right" },
+  ];
+  const allocRows = result.allocations.map((a) => ({
+    index: a.index,
+    date: a.date,
+    amount: formatMoney(a.amount),
+    toExpense: formatMoney(a.toExpense),
+    toInterest: formatMoney(a.toInterest),
+    toPrincipal: formatMoney(a.toPrincipal),
+    overpayment: formatMoney(a.overpayment),
+  }));
+
+  const periodColumns = [
+    { key: "index", label: "序号", align: "center" },
+    { key: "start", label: "起算日" },
+    { key: "end", label: "截止日" },
+    { key: "days", label: "天数", align: "center" },
+    { key: "ratePct", label: "年利率（%）", align: "center" },
+    { key: "source", label: "来源", align: "center" },
+    { key: "beginningPrincipal", label: "期初本金（元）", align: "right" },
+    { key: "interest", label: "本段利息（元）", align: "right" },
+  ];
+  const periodRows = result.periods.map((p) => ({
+    index: p.index,
+    start: p.start,
+    end: p.end,
+    days: p.days,
+    ratePct: formatRate(p.ratePct),
+    source: shortSourceLabel(p.source),
+    beginningPrincipal: formatMoney(p.beginningPrincipal),
+    interest: formatMoney(p.interest),
+  }));
+
+  const orderText = (trace.allocationOrder || [])
+    .map((k) => (k === "expense" ? "实现债权的有关费用" : k === "interest" ? "利息" : "主债务（本金）"))
+    .join(" → ");
+
+  const footnotes = [
+    `法律依据：${trace.legalBasis || "《中华人民共和国民法典》第五百六十一条"}。`,
+    `冲抵顺序：${orderText}；还款不足以覆盖全部债务时按上述顺序抵充，溢缴部分不产生负本金。`,
+    "计息口径：每笔还款入账后，自还款日次日起按剩余本金继续计息；各计息子区间按调息日切分，天数合计与整段计息区间严格守恒。",
+    "舍入说明：金额按四舍五入保留两位小数展示，累计值按未舍入数值计算后统一舍入。",
+    DISCLAIMER_FOOTNOTE,
+  ];
+
+  return {
+    ok: true,
+    statement: {
+      title: "分期还款冲抵计算说明书",
+      generatedAt: generatedAtOf(meta),
+      case: buildCaseInfo(meta),
+      sections: [
+        { heading: "一、计算要素", type: "params", items: parameters },
+        { heading: "二、汇总", type: "params", items: summaryItems },
+        { heading: "三、逐笔冲抵明细", type: "table", columns: allocColumns, rows: allocRows },
+        { heading: "四、分段计息轨迹", type: "table", columns: periodColumns, rows: periodRows },
+        { heading: "五、说明与依据", type: "text", lines: footnotes },
+      ],
       footnotes,
     },
   };

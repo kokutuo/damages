@@ -40,11 +40,19 @@ export {
 } from "./daycount.js";
 export {
   buildInterestStatement,
+  buildDoubleDebtStatement,
+  buildLprCapStatement,
+  buildSalesOverdueStatement,
+  buildRepaymentStatement,
+  adaptStandardStatement,
   formatMoney,
+  formatRate,
+  formatDiff,
   describeRateSource,
   describeRateKind,
   describeConvention,
 } from "./document.js";
+export { buildStatementDocument, statementToDocxBuffer } from "./docx.js";
 export {
   reconcileInterest,
   evaluateFormulaText,
