@@ -50,6 +50,12 @@ export {
   evaluateFormulaText,
   CHECK_ID,
 } from "./reconcile.js";
+export {
+  calcRepaymentAllocation,
+  allocatePayment,
+  ALLOCATION_ORDER,
+  REPAYMENT_BASIS,
+} from "./repayment.js";
 
 /**
  * 高层入口：表单数据 + 利率数据 → 分段计息结果。
