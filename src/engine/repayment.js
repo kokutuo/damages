@@ -145,6 +145,36 @@ function accrueOnPrincipal({
 }
 
 /**
+ * 把 LPR / 央行基准合并时间线（倒序、含 source）适配为还款引擎所需的
+ * 升序利率时间表 rateSchedule。
+ * 纯函数：不修改入参；仅保留生效日不晚于 endDate 的报价，起息日之前的
+ * 历史报价保留用于确定起息日适用利率（pickRate 取不晚于当日的最后一项）。
+ * @param {object} p
+ * @param {Array<{date:string, oneY:string, fiveY:string, source?:string}>} p.timeline 倒序利率时间线
+ * @param {"oneY"|"fiveY"} [p.lprY="oneY"] 适用报价档次
+ * @param {string} p.endDate 计息截止日，晚于该日的报价不纳入
+ * @param {number} [p.multiplier=1] LPR 倍率，ratePct = 报价 × 倍率
+ * @returns {Array<{effectiveDate:string, ratePct:number, rateSourceDate:string, source?:string}>} 升序
+ */
+export function buildRepaymentRateSchedule({
+  timeline,
+  lprY = "oneY",
+  endDate,
+  multiplier = 1,
+}) {
+  const m = Number(multiplier) > 0 ? Number(multiplier) : 1;
+  return (timeline || [])
+    .filter((item) => dayjs(item.date).isSameOrBefore(dayjs(endDate)))
+    .map((item) => ({
+      effectiveDate: item.date,
+      ratePct: Number(item[lprY]) * m,
+      rateSourceDate: item.date,
+      source: item.source,
+    }))
+    .sort((a, b) => (a.effectiveDate < b.effectiveDate ? -1 : 1));
+}
+
+/**
  * 分期还款冲抵主入口。
  * @param {object} p
  * @param {*} p.principal 初始本金（正数）

@@ -53,6 +53,7 @@ export {
 export {
   calcRepaymentAllocation,
   allocatePayment,
+  buildRepaymentRateSchedule,
   ALLOCATION_ORDER,
   REPAYMENT_BASIS,
 } from "./repayment.js";

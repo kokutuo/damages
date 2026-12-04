@@ -32,6 +32,28 @@
             <el-option label="五年期" value="fiveY"></el-option>
           </el-select>
         </el-form-item>
+        <el-divider content-position="left">计息口径（默认与标准计算一致）</el-divider>
+        <el-form-item label="天数惯例">
+          <el-select v-model="formData.options.convention" style="width: 100%">
+            <el-option label="ACT/365（实际天数/365，默认）" value="ACT/365"></el-option>
+            <el-option label="ACT/360（实际天数/360）" value="ACT/360"></el-option>
+            <el-option label="30/360（每月30天/每年360天）" value="30/360"></el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="含截止日">
+          <el-switch v-model="formData.options.includeEndDate"></el-switch>
+        </el-form-item>
+        <el-form-item label="计息方式">
+          <el-radio-group v-model="formData.options.interestType">
+            <el-radio label="simple">单利</el-radio>
+            <el-radio label="compound">复利（逐段结转）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-divider content-position="left">专项计算入口</el-divider>
+        <el-form-item>
+          <el-button @click="statutoryVisible = true">法定专项计息</el-button>
+          <el-button @click="repaymentVisible = true">还款冲抵计算</el-button>
+        </el-form-item>
         <el-divider content-position="left">文书信息（选填，仅用于计算说明书）</el-divider>
         <el-form-item label="申请人/原告">
           <el-input v-model="caseMeta.claimant" placeholder="留空则说明书不显示"></el-input>
@@ -71,6 +93,14 @@
       :statement="statement"
       :reconcile-report="reconcileReport"
     ></interest-statement-dialog>
+    <statutory-calc-dialog
+      :visible.sync="statutoryVisible"
+      :lpr-arr="lprArr"
+    ></statutory-calc-dialog>
+    <repayment-dialog
+      :visible.sync="repaymentVisible"
+      :timeline="mergedTimeline"
+    ></repayment-dialog>
   </div>
 </template>
 
@@ -78,12 +108,14 @@
 /* eslint-disable */
 import Excel from "./utils/excel";
 import Dayjs from "dayjs";
-import { calculateInterest, validateFormData, round, buildInterestStatement, reconcileInterest } from "./engine";
+import { calculateInterest, validateFormData, round, buildInterestStatement, reconcileInterest, mergeRateTimeline } from "./engine";
 import InterestStatementDialog from "./components/InterestStatementDialog.vue";
+import StatutoryCalcDialog from "./components/StatutoryCalcDialog.vue";
+import RepaymentDialog from "./components/RepaymentDialog.vue";
 
 export default {
   name: "App",
-  components: { InterestStatementDialog },
+  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog },
   data: function () {
     return {
       visible: false,
@@ -94,6 +126,12 @@ export default {
         rate: 1,
         lprY: "oneY",
         lprArr: [],
+        // 计息口径：默认值与历史标准计息完全等价（ACT/365 + 含截止日 + 单利）
+        options: {
+          convention: "ACT/365",
+          includeEndDate: true,
+          interestType: "simple",
+        },
       },
       // 计算说明书选填的案件首部信息
       caseMeta: {
@@ -108,7 +146,20 @@ export default {
       statement: null,
       // 反向核对报告（独立路径复算的自检结果），随说明书一并展示
       reconcileReport: null,
+      // 法定专项计息 / 还款冲抵两个独立弹窗
+      statutoryVisible: false,
+      repaymentVisible: false,
+      // 在 data 根层声明，使 mounted 中的 JSON 赋值具备响应式（computed/弹窗 props 依赖）
+      lprArr: [],
+      benchmarkArr: [],
     };
+  },
+  computed: {
+    // 合并 LPR 与央行基准的倒序时间线（含 source），供还款冲抵弹窗适配升序利率表
+    mergedTimeline() {
+      if (!this.lprArr || this.lprArr.length === 0) return [];
+      return mergeRateTimeline(this.lprArr, this.benchmarkArr || []);
+    },
   },
   mounted() {
     // dayjs 插件已在 engine/date.js 中统一初始化

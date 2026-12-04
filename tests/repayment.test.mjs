@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import {
   calcRepaymentAllocation,
   allocatePayment,
+  buildRepaymentRateSchedule,
   ALLOCATION_ORDER,
   REPAYMENT_BASIS,
 } from "../src/engine/index.js";
@@ -339,4 +340,69 @@ test("回归: 所有金额字段均为有限数（无 NaN/Infinity）", () => {
   ];
   assert.ok(nums.every((n) => Number.isFinite(n)));
   assert.ok(fixed(r.summary.principalOutstanding) >= 0);
+});
+
+// ---------- buildRepaymentRateSchedule 适配器 ----------
+test("适配器: 倒序时间线转为升序 rateSchedule，过滤晚于截止日的报价并透传来源", () => {
+  const timeline = [
+    { date: "2024-06-20", oneY: "3.35", fiveY: "3.85", source: "lpr" },
+    { date: "2024-02-20", oneY: "3.45", fiveY: "3.95", source: "lpr" },
+    { date: "2015-10-24", oneY: "4.35", fiveY: "4.90", source: "benchmark" },
+  ];
+  const sched = buildRepaymentRateSchedule({
+    timeline,
+    lprY: "oneY",
+    endDate: "2024-05-31",
+  });
+  // 2024-06-20 晚于截止日被剔除；剩余按生效日升序
+  assert.deepEqual(sched.map((s) => s.effectiveDate), ["2015-10-24", "2024-02-20"]);
+  assert.equal(sched[1].ratePct, 3.45);
+  assert.equal(sched[1].rateSourceDate, "2024-02-20");
+  assert.equal(sched[0].source, "benchmark");
+});
+
+test("适配器: 支持 fiveY 档次与倍率，倍率非法时回退为 1", () => {
+  const timeline = [{ date: "2024-01-20", oneY: "3.45", fiveY: "4.0", source: "lpr" }];
+  const five = buildRepaymentRateSchedule({
+    timeline,
+    lprY: "fiveY",
+    endDate: "2024-12-31",
+    multiplier: 2,
+  });
+  assert.ok(approx(five[0].ratePct, 8.0)); // 4.0 × 2
+  const fallback = buildRepaymentRateSchedule({
+    timeline,
+    endDate: "2024-12-31",
+    multiplier: 0,
+  });
+  assert.ok(approx(fallback[0].ratePct, 3.45)); // 默认 oneY、倍率回退 1
+});
+
+test("适配器: 不修改入参时间线，空输入返回空数组", () => {
+  const timeline = [{ date: "2024-01-20", oneY: "3.45", fiveY: "4.0" }];
+  const snapshot = JSON.parse(JSON.stringify(timeline));
+  buildRepaymentRateSchedule({ timeline, endDate: "2024-12-31" });
+  assert.deepEqual(timeline, snapshot);
+  assert.deepEqual(buildRepaymentRateSchedule({ timeline: [], endDate: "2024-12-31" }), []);
+});
+
+test("适配器: 产出的 rateSchedule 可直接驱动还款冲抵（端到端串联）", () => {
+  const timeline = [
+    { date: "2024-04-01", oneY: "4.0", fiveY: "4.2", source: "lpr" },
+    { date: "2024-01-01", oneY: "3.65", fiveY: "4.0", source: "lpr" },
+  ];
+  const schedule = buildRepaymentRateSchedule({
+    timeline,
+    lprY: "oneY",
+    endDate: "2024-06-30",
+  });
+  const r = calcRepaymentAllocation({
+    principal: 100000,
+    startDate: "2024-01-01",
+    endDate: "2024-06-30",
+    rateSchedule: schedule,
+    repayments: [],
+  });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.periods.map((p) => p.ratePct), [3.65, 4.0]);
 });
