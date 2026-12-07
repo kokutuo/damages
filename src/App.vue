@@ -54,6 +54,11 @@
           <el-button @click="statutoryVisible = true">法定专项计息</el-button>
           <el-button @click="repaymentVisible = true">还款冲抵计算</el-button>
         </el-form-item>
+        <el-divider content-position="left">本地案件库（数据不出端）</el-divider>
+        <el-form-item>
+          <el-button @click="openSaveLibrary">存入案件库</el-button>
+          <el-button @click="openCaseLibrary">案件库</el-button>
+        </el-form-item>
         <el-divider content-position="left">文书信息（选填，仅用于计算说明书）</el-divider>
         <el-form-item label="申请人/原告">
           <el-input v-model="caseMeta.claimant" placeholder="留空则说明书不显示"></el-input>
@@ -109,6 +114,13 @@
       :visible.sync="specialStatementVisible"
       :statement="specialStatement"
     ></statement-dialog>
+    <case-library-dialog
+      :visible.sync="caseLibraryVisible"
+      :pending="savePayload"
+      @save-completed="onSaveCompleted"
+      @cancel-save="onCancelSave"
+      @load-scheme="onLoadScheme"
+    ></case-library-dialog>
   </div>
 </template>
 
@@ -116,15 +128,16 @@
 /* eslint-disable */
 import Excel from "./utils/excel";
 import Dayjs from "dayjs";
-import { calculateInterest, validateFormData, round, buildInterestStatement, reconcileInterest, mergeRateTimeline, buildRateDataVersion } from "./engine";
+import { calculateInterest, validateFormData, round, buildInterestStatement, reconcileInterest, mergeRateTimeline, buildRateDataVersion, diffAgainstSnapshot } from "./engine";
 import InterestStatementDialog from "./components/InterestStatementDialog.vue";
 import StatutoryCalcDialog from "./components/StatutoryCalcDialog.vue";
 import RepaymentDialog from "./components/RepaymentDialog.vue";
 import StatementDialog from "./components/StatementDialog.vue";
+import CaseLibraryDialog from "./components/CaseLibraryDialog.vue";
 
 export default {
   name: "App",
-  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog, StatementDialog },
+  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog, StatementDialog, CaseLibraryDialog },
   data: function () {
     return {
       visible: false,
@@ -163,6 +176,11 @@ export default {
       specialStatementVisible: false,
       // 打开文书预览时暂存来源弹窗，预览关闭后恢复（保证打印时仅一个弹窗壳）
       statementReturnTo: null,
+      // 本地案件库弹窗：savePayload 非空时为「存入」模式，null 为纯浏览模式
+      caseLibraryVisible: false,
+      savePayload: null,
+      // 载入历史方案后暂存快照，下一次重算完成时据此提示与快照的差异
+      loadedScheme: null,
       // 在 data 根层声明，使 mounted 中的 JSON 赋值具备响应式（computed/弹窗 props 依赖）
       lprArr: [],
       benchmarkArr: [],
@@ -234,6 +252,24 @@ export default {
 
       this.tableData = result.segments;
       this.lastResult = result;
+
+      // 若由历史快照载入后重算，提示重算结果与快照的差异，避免误举证
+      if (this.loadedScheme) {
+        const diff = diffAgainstSnapshot(this.loadedScheme, result);
+        const snapshotName = this.loadedScheme.name;
+        this.loadedScheme = null;
+        if (diff.totalInterestDiff === 0 && diff.totalDaysDiff === 0) {
+          this.$message.success({
+            message: `重算结果与历史快照「${snapshotName}」完全一致`,
+            duration: 2500,
+          });
+        } else {
+          this.$message.warning({
+            message: `与历史快照「${snapshotName}」存在差异：利息 ${diff.totalInterestDiffText} 元、天数 ${diff.totalDaysDiff} 天`,
+            duration: 4000,
+          });
+        }
+      }
     },
 
     openStatement() {
@@ -288,6 +324,49 @@ export default {
       this.statementReturnTo = "repayment";
       this.repaymentVisible = false;
       this.specialStatementVisible = true;
+    },
+
+    // 把当前计息结果存入本地案件库（显式手动保存，数据仅落浏览器 IndexedDB）
+    openSaveLibrary() {
+      if (!this.lastResult) {
+        this.$message.warning({
+          message: "请先进行计算",
+          duration: 1500,
+        });
+        return;
+      }
+      this.savePayload = {
+        form: this.formData,
+        result: this.lastResult,
+        dataVersion: this.statementMeta.dataVersion,
+        caseMeta: { ...this.caseMeta },
+      };
+      this.caseLibraryVisible = true;
+    },
+    // 纯浏览模式打开案件库
+    openCaseLibrary() {
+      this.savePayload = null;
+      this.caseLibraryVisible = true;
+    },
+    onSaveCompleted() {
+      this.savePayload = null;
+    },
+    onCancelSave() {
+      this.savePayload = null;
+    },
+    // 载入历史方案：还原表单与分段快照；完整 trace 不入库，出具说明书前需重算
+    onLoadScheme(scheme) {
+      this.formData = { ...this.formData, ...JSON.parse(JSON.stringify(scheme.form)) };
+      this.tableData = JSON.parse(JSON.stringify(scheme.segments));
+      this.lastResult = null;
+      this.reconcileReport = null;
+      this.loadedScheme = scheme;
+      const latest =
+        scheme.dataVersion && scheme.dataVersion.lpr ? scheme.dataVersion.lpr.latestDate : "—";
+      this.$message.info({
+        message: `已载入历史快照「${scheme.name}」（LPR 数据截止 ${latest}），请点「计算」用最新数据重算后再出具说明书`,
+        duration: 4000,
+      });
     },
 
     exportExcel() {
