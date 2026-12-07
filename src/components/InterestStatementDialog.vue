@@ -79,6 +79,21 @@
         </tbody>
       </table>
 
+      <template v-if="statement.dataVersion">
+        <h2 class="doc-section">{{ statement.dataVersion.heading }}</h2>
+        <table v-if="statement.dataVersion.type === 'params'" class="doc-table">
+          <tbody>
+            <tr v-for="(item, i) in statement.dataVersion.items" :key="'dv' + i">
+              <td class="param-label">{{ item.label }}</td>
+              <td class="param-value">{{ item.value }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="doc-text">
+          <p v-for="(line, i) in statement.dataVersion.lines" :key="'dvl' + i">{{ line }}</p>
+        </div>
+      </template>
+
       <h2 class="doc-section">三、说明与依据</h2>
       <ol class="doc-footnotes">
         <li v-for="(note, i) in statement.footnotes" :key="i">{{ note }}</li>
@@ -370,6 +385,12 @@ export default {
 
 .doc-footnotes li {
   margin-bottom: 6px;
+  font-size: 13px;
+  color: #4e5969;
+}
+
+.doc-text p {
+  margin: 0 0 6px;
   font-size: 13px;
   color: #4e5969;
 }

@@ -116,7 +116,7 @@
 /* eslint-disable */
 import Excel from "./utils/excel";
 import Dayjs from "dayjs";
-import { calculateInterest, validateFormData, round, buildInterestStatement, reconcileInterest, mergeRateTimeline } from "./engine";
+import { calculateInterest, validateFormData, round, buildInterestStatement, reconcileInterest, mergeRateTimeline, buildRateDataVersion } from "./engine";
 import InterestStatementDialog from "./components/InterestStatementDialog.vue";
 import StatutoryCalcDialog from "./components/StatutoryCalcDialog.vue";
 import RepaymentDialog from "./components/RepaymentDialog.vue";
@@ -174,13 +174,17 @@ export default {
       if (!this.lprArr || this.lprArr.length === 0) return [];
       return mergeRateTimeline(this.lprArr, this.benchmarkArr || []);
     },
-    // 统一注入各举证文书的案件首部信息与生成日期
+    // 统一注入各举证文书的案件首部信息、生成日期与利率数据版本
     statementMeta() {
       return {
         claimant: this.caseMeta.claimant,
         respondent: this.caseMeta.respondent,
         caseNo: this.caseMeta.caseNo,
         generatedAt: Dayjs().format("YYYY-MM-DD"),
+        dataVersion: buildRateDataVersion({
+          lprArr: this.lprArr,
+          benchmarkArr: this.benchmarkArr,
+        }),
       };
     },
   },
@@ -244,12 +248,8 @@ export default {
       const built = buildInterestStatement({
         result: this.lastResult,
         form: this.formData,
-        meta: {
-          claimant: this.caseMeta.claimant,
-          respondent: this.caseMeta.respondent,
-          caseNo: this.caseMeta.caseNo,
-          generatedAt: Dayjs().format("YYYY-MM-DD"),
-        },
+        // 统一走 statementMeta，确保案件首部、生成日期与利率数据版本注入口径一致
+        meta: this.statementMeta,
       });
 
       if (!built.ok) {
