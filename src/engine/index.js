@@ -60,6 +60,20 @@ export {
   fnv1a32Hex,
 } from "./dataversion.js";
 export {
+  CASELIB_SCHEMA_VERSION,
+  STANDARD_SCHEME_KIND,
+  isCaseRecord,
+  summarizeResult,
+  createCase,
+  createScheme,
+  addScheme,
+  removeScheme,
+  renameCase,
+  renameScheme,
+  compareSchemes,
+  diffAgainstSnapshot,
+} from "./caselib.js";
+export {
   reconcileInterest,
   evaluateFormulaText,
   CHECK_ID,
