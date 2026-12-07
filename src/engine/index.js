@@ -74,6 +74,21 @@ export {
   diffAgainstSnapshot,
 } from "./caselib.js";
 export {
+  BATCH_TEMPLATE_HEADERS,
+  BATCH_SUMMARY_HEADERS,
+  DEFAULT_BATCH_OPTIONS,
+  locateBatchColumns,
+  mapBatchRow,
+  isEmptyBatchRow,
+  parseBatchAoa,
+  normalizeDateString,
+  normalizeTermType,
+  computeBatchItem,
+  computeBatch,
+  buildBatchSummary,
+  termLabelOf,
+} from "./batch.js";
+export {
   reconcileInterest,
   evaluateFormulaText,
   CHECK_ID,
