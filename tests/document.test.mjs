@@ -7,6 +7,7 @@ import {
   describeRateSource,
   describeRateKind,
   describeConvention,
+  buildRateDataVersion,
   RATE_SOURCE,
 } from "../src/engine/index.js";
 
@@ -215,4 +216,40 @@ test("错误码: 无效结果/空分段/缺表单分别返回明确 code", () =>
     }).code,
     "MISSING_FORM"
   );
+});
+
+test("数据版本：标准模型未注入时 dataVersion 为 null；注入后按分段来源裁剪附录", () => {
+  // 门控：不传 meta.dataVersion 时模型不出现附录，旧契约保持不变
+  const withoutDv = buildInterestStatement({ result: buildSimple(), form }).statement;
+  assert.equal(withoutDv.dataVersion, null);
+
+  // LPR-only 分段 → 附录仅 LPR 块
+  const metaDv = { dataVersion: buildRateDataVersion({ lprArr }) };
+  const withDv = buildInterestStatement({ result: buildSimple(), form, meta: metaDv }).statement;
+  assert.equal(withDv.dataVersion.heading, "附：利率数据版本与来源");
+  assert.equal(withDv.dataVersion.type, "params");
+  assert.equal(withDv.dataVersion.items.length, 1);
+  assert.equal(withDv.dataVersion.items[0].label, "LPR 数据版本");
+  assert.ok(withDv.dataVersion.items[0].value.includes("截至 2024-06-20"));
+  assert.ok(withDv.dataVersion.items[0].value.includes("FNV1A32:"));
+
+  // 跨改革期分段 → 附录同时含 LPR 与央行基准两块
+  const benchmarkArr = [{ date: "2015-10-24", oneY: "4.35", fiveY: "4.90" }];
+  const lpr2 = [
+    { date: "2019-09-20", oneY: "4.20", fiveY: "4.85" },
+    { date: "2019-08-20", oneY: "4.25", fiveY: "4.85" },
+  ];
+  const form2 = {
+    total: 50000,
+    startDate: "2019-01-01",
+    endDate: "2019-12-31",
+    rate: 1,
+    lprY: "oneY",
+  };
+  const crossResult = buildSegments({ lprArr: lpr2, benchmarkArr, ...form2 });
+  const crossDv = { dataVersion: buildRateDataVersion({ lprArr: lpr2, benchmarkArr }) };
+  const crossStmt = buildInterestStatement({ result: crossResult, form: form2, meta: crossDv }).statement;
+  const labels = crossStmt.dataVersion.items.map((it) => it.label);
+  assert.ok(labels.includes("LPR 数据版本"));
+  assert.ok(labels.includes("央行基准利率数据版本"));
 });

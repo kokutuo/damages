@@ -54,6 +54,12 @@ export {
 } from "./document.js";
 export { buildStatementDocument, statementToDocxBuffer } from "./docx.js";
 export {
+  buildRateDataVersion,
+  buildRateBlock,
+  formatRateBlock,
+  fnv1a32Hex,
+} from "./dataversion.js";
+export {
   reconcileInterest,
   evaluateFormulaText,
   CHECK_ID,

@@ -6,6 +6,7 @@
 import { round } from "./number.js";
 import { yearDenominator } from "./daycount.js";
 import { RATE_SOURCE } from "./benchmark.js";
+import { formatRateBlock } from "./dataversion.js";
 
 /**
  * 判断值是否为空白（null/undefined/空串/纯空格）。
@@ -200,6 +201,10 @@ export function buildInterestStatement({ result, form, meta = {} }) {
     "本说明书仅为利息计算过程的辅助说明，不构成法律意见，最终金额以人民法院生效裁判认定为准。",
   ];
 
+  // 数据版本附录：按分段明细中实际出现的利率体系裁剪（跨改革期会同时含 LPR 与基准）
+  const usedSources = [...new Set(result.segments.map((seg) => seg.source || RATE_SOURCE.LPR))];
+  const dataVersion = buildDataVersionSection(meta.dataVersion, usedSources);
+
   return {
     ok: true,
     statement: {
@@ -215,6 +220,8 @@ export function buildInterestStatement({ result, form, meta = {} }) {
         totalInterest,
         totalInterestText: formatMoney(totalInterest),
       },
+      // 无编号附录章节（params 或 text）；调用方未注入 dataVersion 时为 null，弹窗与适配器据此跳过
+      dataVersion,
       footnotes,
     },
   };
@@ -274,6 +281,9 @@ export function adaptStandardStatement({ statement, reconcileReport }) {
     interestText: totals.totalInterestText,
   });
   sections.push({ heading: "二、分段计算明细", type: "table", columns: segColumns, rows: segRows });
+
+  // 附：利率数据版本与来源（无编号附录，未注入数据版本时 statement.dataVersion 为 null）
+  if (statement.dataVersion) sections.push(statement.dataVersion);
 
   // 三、说明与依据
   sections.push({ heading: "三、说明与依据", type: "text", lines: statement.footnotes || [] });
@@ -339,6 +349,37 @@ function generatedAtOf(meta = {}) {
 const DISCLAIMER_FOOTNOTE =
   "本说明书仅为利息计算过程的辅助说明，不构成法律意见，最终金额以人民法院生效裁判认定为准。";
 
+/** 数据版本附录的固定标题（不带章节序号，避免冲击各文书既有的一/二/三/四编号）。 */
+const DATA_VERSION_HEADING = "附：利率数据版本与来源";
+
+/**
+ * 依据文书实际引用的利率体系，从数据版本描述中裁剪出附录章节。
+ * @param {object} [dataVersion] buildRateDataVersion 的输出；为空则不渲染附录（向后兼容）
+ * @param {string[]} usedSources 本文书实际引用的利率体系（RATE_SOURCE 值）
+ * @param {string} [noDataSourceNote] 不引用任何报价数据时（如加倍债务）的说明文案
+ * @returns {object|null} 统一 schema 章节（params 或 text），无数据可写时返回 null
+ */
+function buildDataVersionSection(dataVersion, usedSources, noDataSourceNote) {
+  if (!dataVersion) return null;
+  const items = [];
+  if (usedSources.includes(RATE_SOURCE.LPR) && dataVersion.lpr) {
+    items.push({ label: dataVersion.lpr.label, value: formatRateBlock(dataVersion.lpr) });
+  }
+  if (usedSources.includes(RATE_SOURCE.BENCHMARK) && dataVersion.benchmark) {
+    items.push({
+      label: dataVersion.benchmark.label,
+      value: formatRateBlock(dataVersion.benchmark),
+    });
+  }
+  if (items.length > 0) {
+    return { heading: DATA_VERSION_HEADING, type: "params", items };
+  }
+  if (noDataSourceNote) {
+    return { heading: DATA_VERSION_HEADING, type: "text", lines: [noDataSourceNote] };
+  }
+  return null;
+}
+
 /**
  * S1-3-1：迟延履行加倍部分债务利息计算说明书。
  * @param {object} params
@@ -391,6 +432,12 @@ export function buildDoubleDebtStatement({ result, meta = {} }) {
     "舍入说明：金额按四舍五入保留两位小数展示。",
     DISCLAIMER_FOOTNOTE,
   ];
+  // 加倍债务适用法定固定日利率，不引用任何 LPR/基准报价数据，附录显式注明以防误读为遗漏
+  const dataVersionSection = buildDataVersionSection(
+    meta.dataVersion,
+    [],
+    "本计算依据法释〔2014〕8号适用法定固定日利率万分之一点七五，不引用 LPR 或央行贷款基准利率报价数据，故无报价数据版本。"
+  );
   return {
     ok: true,
     statement: {
@@ -401,6 +448,7 @@ export function buildDoubleDebtStatement({ result, meta = {} }) {
         { heading: "一、计算要素", type: "params", items: parameters },
         { heading: "二、计算明细", type: "table", columns: detailColumns, rows: detailRows },
         { heading: "三、计算结果", type: "params", items: resultParams },
+        ...(dataVersionSection ? [dataVersionSection] : []),
         { heading: "四、说明与依据", type: "text", lines: footnotes },
       ],
       footnotes,
@@ -513,6 +561,10 @@ export function buildLprCapStatement({ cap, evaluation, interest, meta = {} }) {
     });
   }
 
+  // 数据版本附录（仅 LPR 体系）：无编号，统一插在末章「说明与依据」之前
+  const dataVersionSection = buildDataVersionSection(meta.dataVersion, [RATE_SOURCE.LPR]);
+  if (dataVersionSection) sections.splice(sections.length - 1, 0, dataVersionSection);
+
   return {
     ok: true,
     statement: {
@@ -562,6 +614,8 @@ export function buildSalesOverdueStatement({ result, meta = {} }) {
     "舍入说明：金额按四舍五入保留两位小数展示。",
     DISCLAIMER_FOOTNOTE,
   ];
+  // 数据版本附录（仅 LPR 体系），插在末章「说明与依据」之前
+  const dataVersionSection = buildDataVersionSection(meta.dataVersion, [RATE_SOURCE.LPR]);
   return {
     ok: true,
     statement: {
@@ -597,6 +651,7 @@ export function buildSalesOverdueStatement({ result, meta = {} }) {
           type: "params",
           items: [{ label: "逾期付款损失合计（元）", value: formatMoney(result.interest), strong: true }],
         },
+        ...(dataVersionSection ? [dataVersionSection] : []),
         { heading: "四、说明与依据", type: "text", lines: footnotes },
       ],
       footnotes,
@@ -705,6 +760,10 @@ export function buildRepaymentStatement({ result, meta = {} }) {
     DISCLAIMER_FOOTNOTE,
   ];
 
+  // 数据版本附录：按分段计息轨迹中实际出现的利率体系裁剪（可能仅 LPR，也可能跨改革期含基准）
+  const usedSources = [...new Set(result.periods.map((p) => p.source).filter(Boolean))];
+  const dataVersionSection = buildDataVersionSection(meta.dataVersion, usedSources);
+
   return {
     ok: true,
     statement: {
@@ -716,6 +775,7 @@ export function buildRepaymentStatement({ result, meta = {} }) {
         { heading: "二、汇总", type: "params", items: summaryItems },
         { heading: "三、逐笔冲抵明细", type: "table", columns: allocColumns, rows: allocRows },
         { heading: "四、分段计息轨迹", type: "table", columns: periodColumns, rows: periodRows },
+        ...(dataVersionSection ? [dataVersionSection] : []),
         { heading: "五、说明与依据", type: "text", lines: footnotes },
       ],
       footnotes,

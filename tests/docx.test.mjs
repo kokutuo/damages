@@ -24,6 +24,7 @@ import {
   reconcileInterest,
   adaptStandardStatement,
   statementToDocxBuffer,
+  buildRateDataVersion,
 } from "../src/engine/index.js";
 
 const lprArr = [
@@ -208,4 +209,63 @@ test("docx：标准利息说明书经适配器导出，含合计/反向核对且
   assert.equal(statement.segments.length, segCountBefore, "原模型分段数不应被适配器改变");
   assert.equal(statement.totals.totalInterest, totalBefore, "原模型合计不应被适配器改变");
   assert.equal(statement.title, "利息计算说明书", "原模型标题不应被适配器改变");
+});
+
+test("docx：标准说明书数据版本附录（跨改革期含 LPR+基准两块）进入 document.xml", async () => {
+  const form = {
+    total: 100000,
+    startDate: "2019-01-01",
+    endDate: "2020-12-31",
+    rate: 1,
+    lprY: "oneY",
+    options: { convention: "ACT/365", includeEndDate: true, interestType: "simple" },
+  };
+  const result = calculateInterest({ lprArr: lprData, benchmarkArr: benchmarkData, form });
+  const metaWithDv = {
+    ...META,
+    dataVersion: buildRateDataVersion({ lprArr: lprData, benchmarkArr: benchmarkData }),
+  };
+  const built = buildInterestStatement({ result, form, meta: metaWithDv });
+  const statement = built.statement;
+  assert.ok(statement.dataVersion, "标准模型应挂 dataVersion 附录");
+
+  const unified = adaptStandardStatement({
+    statement,
+    reconcileReport: reconcileInterest({ result, statement, lprArr: lprData, benchmarkArr: benchmarkData, meta: {} }),
+  });
+  const xml = documentXml(await statementToDocxBuffer(unified));
+
+  // 截止日动态取自真实数据集，避免硬编码报价条数/日期
+  const lprLatest = lprData.map((r) => r.date).sort().at(-1);
+  const benchLatest = benchmarkData.map((r) => r.date).sort().at(-1);
+  for (const s of [
+    "附：利率数据版本与来源",
+    "LPR 数据版本",
+    "央行基准利率数据版本",
+    "FNV1A32:",
+    `截至 ${lprLatest}`,
+    `截至 ${benchLatest}`,
+  ]) {
+    assert.ok(xml.includes(s), `document.xml 应包含：${s}`);
+  }
+});
+
+test("docx：加倍债务数据版本附录为不引用报价数据声明；未注入时无附录", async () => {
+  const metaWithDv = {
+    ...META,
+    dataVersion: buildRateDataVersion({ lprArr, benchmarkArr: benchmarkData }),
+  };
+  const r = calcDoubleDebtInterest({ principal: 100000, startDate: "2024-01-01", endDate: "2024-03-31" });
+  const xml = documentXml(
+    await statementToDocxBuffer(buildDoubleDebtStatement({ result: r, meta: metaWithDv }).statement)
+  );
+  for (const s of ["附：利率数据版本与来源", "不引用 LPR 或央行贷款基准利率报价数据"]) {
+    assert.ok(xml.includes(s), `document.xml 应包含：${s}`);
+  }
+
+  // 门控：无 dataVersion 时 docx 不得出现附录标题
+  const xmlNoDv = documentXml(
+    await statementToDocxBuffer(buildDoubleDebtStatement({ result: r, meta: META }).statement)
+  );
+  assert.ok(!xmlNoDv.includes("附：利率数据版本与来源"), "未注入数据版本时不应渲染附录");
 });

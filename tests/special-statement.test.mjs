@@ -16,6 +16,7 @@ import {
   buildLprCapStatement,
   buildSalesOverdueStatement,
   buildRepaymentStatement,
+  buildRateDataVersion,
 } from "../src/engine/index.js";
 
 const EPS = 1e-6;
@@ -35,6 +36,19 @@ const META = {
   caseNo: "（2024）京0105民初1234号",
   generatedAt: "2024-07-01",
 };
+
+// 含利率数据版本的 meta：LPR 用 mock，另给一条央行基准用于跨体系裁剪断言
+const benchmarkMock = [{ date: "2015-10-24", oneY: "4.35", fiveY: "4.90" }];
+const META_WITH_DV = {
+  ...META,
+  dataVersion: buildRateDataVersion({ lprArr, benchmarkArr: benchmarkMock }),
+};
+
+const DV_HEADING = "附：利率数据版本与来源";
+
+function findDataVersionSection(statement) {
+  return (statement.sections || []).find((s) => s.heading === DV_HEADING) || null;
+}
 
 // 把文书中所有字符串拼起来，便于断言某数值/法条确实进入文书
 function flattenText(statement) {
@@ -197,6 +211,99 @@ test("文书 meta 留空时不渲染案件首部且 generatedAt 可空", () => {
   assert.equal(built.ok, true);
   assert.deepEqual(built.statement.case, {});
   assert.equal(built.statement.generatedAt, null);
+});
+
+test("数据版本：未注入 dataVersion 时所有文书均不渲染附录（向后兼容）", () => {
+  const dbl = buildDoubleDebtStatement({
+    result: calcDoubleDebtInterest({ principal: 1000, startDate: "2024-01-01", endDate: "2024-01-31" }),
+    meta: META,
+  }).statement;
+  const cap = buildLprCapStatement({ cap: getLprFourTimesCap(lprArr, "2024-01-15"), meta: META }).statement;
+  assert.equal(findDataVersionSection(dbl), null);
+  assert.equal(findDataVersionSection(cap), null);
+});
+
+test("数据版本：加倍债务附录为文本说明，显式注明不引用报价数据", () => {
+  const r = calcDoubleDebtInterest({ principal: 100000, startDate: "2024-01-01", endDate: "2024-03-31" });
+  const st = buildDoubleDebtStatement({ result: r, meta: META_WITH_DV }).statement;
+  assert.equal(st.sections.length, 5, "原 4 段 + 附录 1 段");
+  const dv = findDataVersionSection(st);
+  assert.ok(dv, "应渲染数据版本附录");
+  assert.equal(dv.type, "text");
+  assert.ok(dv.lines[0].includes("不引用 LPR 或央行贷款基准利率报价数据"));
+  // 编号章节保持不变，附录位于「三、计算结果」与「四、说明与依据」之间
+  const idx = st.sections.findIndex((s) => s.heading === DV_HEADING);
+  assert.equal(st.sections[idx - 1].heading, "三、计算结果");
+  assert.equal(st.sections[idx + 1].heading, "四、说明与依据");
+});
+
+test("数据版本：四倍 LPR 上限与买卖加计附录仅含 LPR 数据块", () => {
+  const cap = getLprFourTimesCap(lprArr, "2024-01-15");
+  const capStmt = buildLprCapStatement({ cap, meta: META_WITH_DV }).statement;
+  const capDv = findDataVersionSection(capStmt);
+  assert.ok(capDv && capDv.type === "params");
+  assert.equal(capDv.items.length, 1, "只引用 LPR，不应出现央行基准块");
+  assert.equal(capDv.items[0].label, "LPR 数据版本");
+  assert.ok(capDv.items[0].value.includes("FNV1A32:"));
+  assert.ok(flattenText(capStmt).includes("2024-06-20"), "应含 LPR 数据截止日");
+
+  const sales = calcSalesContractOverdueInterest({
+    lprArr,
+    principal: 50000,
+    breachDate: "2024-06-15",
+    startDate: "2024-06-15",
+    endDate: "2024-09-14",
+  });
+  const salesStmt = buildSalesOverdueStatement({ result: sales, meta: META_WITH_DV }).statement;
+  const salesDv = findDataVersionSection(salesStmt);
+  assert.ok(salesDv && salesDv.type === "params");
+  assert.equal(salesDv.items.length, 1);
+  assert.equal(salesStmt.sections.length, 5, "原 4 段 + 附录 1 段");
+});
+
+test("数据版本：还款冲抵附录按分段轨迹实际来源裁剪，跨体系时两块齐全", () => {
+  // 仅 LPR 时间线：附录只含 LPR 块
+  const lprOnlyTimeline = [
+    { date: "2024-04-01", oneY: "4.0", fiveY: "4.2", source: "lpr" },
+    { date: "2024-01-01", oneY: "3.65", fiveY: "4.0", source: "lpr" },
+  ];
+  const r1 = calcRepaymentAllocation({
+    principal: 100000,
+    startDate: "2024-01-01",
+    endDate: "2024-06-30",
+    rateSchedule: buildRepaymentRateSchedule({ timeline: lprOnlyTimeline, lprY: "oneY", endDate: "2024-06-30" }),
+    repayments: [{ date: "2024-03-31", amount: 20000 }],
+    expenses: [],
+  });
+  const s1 = buildRepaymentStatement({ result: r1, meta: META_WITH_DV }).statement;
+  const dv1 = findDataVersionSection(s1);
+  assert.ok(dv1);
+  assert.equal(dv1.items.length, 1);
+  assert.equal(dv1.items[0].label, "LPR 数据版本");
+
+  // 跨体系时间线（含央行基准段）：附录应同时出现 LPR 与央行基准两块
+  const mixedTimeline = [
+    { date: "2024-04-01", oneY: "4.0", fiveY: "4.2", source: "lpr" },
+    { date: "2015-10-24", oneY: "4.35", fiveY: "4.90", source: "benchmark" },
+  ];
+  const r2 = calcRepaymentAllocation({
+    principal: 100000,
+    startDate: "2015-10-24",
+    endDate: "2024-06-30",
+    rateSchedule: buildRepaymentRateSchedule({ timeline: mixedTimeline, lprY: "oneY", endDate: "2024-06-30" }),
+    repayments: [{ date: "2024-03-31", amount: 20000 }],
+    expenses: [],
+  });
+  const s2 = buildRepaymentStatement({ result: r2, meta: META_WITH_DV }).statement;
+  const dv2 = findDataVersionSection(s2);
+  assert.ok(dv2);
+  const labels = dv2.items.map((it) => it.label);
+  assert.ok(labels.includes("LPR 数据版本"));
+  assert.ok(labels.includes("央行基准利率数据版本"));
+  // 附录位于「四、分段计息轨迹」与「五、说明与依据」之间，编号不变
+  const idx = s2.sections.findIndex((sec) => sec.heading === DV_HEADING);
+  assert.equal(s2.sections[idx - 1].heading, "四、分段计息轨迹");
+  assert.equal(s2.sections[idx + 1].heading, "五、说明与依据");
 });
 
 function formatCheck(n) {
