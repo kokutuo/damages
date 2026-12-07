@@ -59,6 +59,10 @@
           <el-button @click="openSaveLibrary">存入案件库</el-button>
           <el-button @click="openCaseLibrary">案件库</el-button>
         </el-form-item>
+        <el-divider content-position="left">批量作业（数据不出端）</el-divider>
+        <el-form-item>
+          <el-button @click="batchVisible = true">批量计息（Excel）</el-button>
+        </el-form-item>
         <el-divider content-position="left">文书信息（选填，仅用于计算说明书）</el-divider>
         <el-form-item label="申请人/原告">
           <el-input v-model="caseMeta.claimant" placeholder="留空则说明书不显示"></el-input>
@@ -121,6 +125,11 @@
       @cancel-save="onCancelSave"
       @load-scheme="onLoadScheme"
     ></case-library-dialog>
+    <batch-calc-dialog
+      :visible.sync="batchVisible"
+      :lpr-arr="lprArr"
+      :benchmark-arr="benchmarkArr"
+    ></batch-calc-dialog>
   </div>
 </template>
 
@@ -134,10 +143,11 @@ import StatutoryCalcDialog from "./components/StatutoryCalcDialog.vue";
 import RepaymentDialog from "./components/RepaymentDialog.vue";
 import StatementDialog from "./components/StatementDialog.vue";
 import CaseLibraryDialog from "./components/CaseLibraryDialog.vue";
+import BatchCalcDialog from "./components/BatchCalcDialog.vue";
 
 export default {
   name: "App",
-  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog, StatementDialog, CaseLibraryDialog },
+  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog, StatementDialog, CaseLibraryDialog, BatchCalcDialog },
   data: function () {
     return {
       visible: false,
@@ -179,6 +189,8 @@ export default {
       // 本地案件库弹窗：savePayload 非空时为「存入」模式，null 为纯浏览模式
       caseLibraryVisible: false,
       savePayload: null,
+      // 批量计息弹窗（Excel 导入 + 主线程分块计算）
+      batchVisible: false,
       // 载入历史方案后暂存快照，下一次重算完成时据此提示与快照的差异
       loadedScheme: null,
       // 在 data 根层声明，使 mounted 中的 JSON 赋值具备响应式（computed/弹窗 props 依赖）
