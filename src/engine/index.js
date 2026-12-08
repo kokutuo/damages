@@ -96,6 +96,7 @@ export {
 } from "./batch.js";
 export {
   reconcileInterest,
+  reconcilePenaltyCompound,
   evaluateFormulaText,
   CHECK_ID,
 } from "./reconcile.js";
@@ -110,6 +111,11 @@ export {
   calcManualRepayment,
   MANUAL_REPAYMENT_COMPONENTS,
 } from "./repaymentManual.js";
+export {
+  calcPenaltyCompound,
+  DEFAULT_CHARGE,
+  DEFAULT_PENALTY_MARKUP,
+} from "./penaltyCompound.js";
 
 /**
  * 高层入口：表单数据 + 利率数据 → 分段计息结果。
