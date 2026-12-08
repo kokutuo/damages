@@ -51,8 +51,8 @@
             <th>天数</th>
             <th>利率来源</th>
             <th>公布日期</th>
-            <th>年利率(%)</th>
-            <th>倍率</th>
+            <th>{{ isSpread ? "LPR(%)" : "年利率(%)" }}</th>
+            <th>{{ isSpread ? "执行利率(%)" : "倍率" }}</th>
             <th>计算算式</th>
             <th>利息(元)</th>
           </tr>
@@ -66,7 +66,7 @@
             <td class="cell-source">{{ seg.rateSourceLabel }}</td>
             <td>{{ seg.rateSourceDate || "—" }}</td>
             <td>{{ seg.rateValue }}</td>
-            <td>× {{ seg.multiplier }}</td>
+            <td>{{ isSpread ? seg.effectiveRate : `× ${seg.multiplier}` }}</td>
             <td class="cell-formula">{{ seg.formula }}</td>
             <td class="cell-money">{{ seg.interestText }}</td>
           </tr>
@@ -192,6 +192,10 @@ export default {
     hasCase() {
       const c = (this.statement && this.statement.case) || {};
       return Boolean(c.claimant || c.respondent || c.caseNo);
+    },
+    // 加点 BP 模式下分段表改展示「LPR + 执行利率」两列；倍率模式维持「年利率 + 倍率」
+    isSpread() {
+      return Boolean(this.statement && this.statement.rateMode === "spread");
     },
   },
   watch: {

@@ -23,7 +23,27 @@
             value-format="yyyy-MM-dd"
           ></el-date-picker>
         </el-form-item>
-        <el-form-item label="lpr倍率">
+        <el-form-item label="利率方式">
+          <el-radio-group v-model="formData.options.rateMode">
+            <el-radio label="multiplier">LPR 倍率</el-radio>
+            <el-radio label="spread">加点 BP</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item
+          v-if="formData.options.rateMode === 'spread'"
+          key="spread-bp"
+          label="加点 BP"
+        >
+          <el-input
+            v-model.number="formData.options.spreadBp"
+            type="number"
+            placeholder="可正可负，如 50 或 -30"
+          ></el-input>
+          <div style="color: #909399; font-size: 12px; line-height: 1.4">
+            1 BP = 0.01%，执行利率 = 当期 LPR + BP/100，随 LPR 调息浮动
+          </div>
+        </el-form-item>
+        <el-form-item v-else key="multiplier-rate" label="LPR倍率">
           <el-input v-model="formData.rate" type="number"></el-input>
         </el-form-item>
         <el-form-item label="lpr">
@@ -92,7 +112,12 @@
         <el-table-column prop="start" label="利息起算日期" min-width="120"> </el-table-column>
         <el-table-column prop="end" label="利息截止日期" min-width="120"> </el-table-column>
         <el-table-column prop="days" label="计算天数"> </el-table-column>
-        <el-table-column prop="lpr" label="LPR（%）" min-width="100"> </el-table-column>
+        <el-table-column
+          prop="lpr"
+          :label="formData.options.rateMode === 'spread' ? '执行利率（%）' : 'LPR（%）'"
+          min-width="100"
+          :formatter="rateFt"
+        > </el-table-column>
         <el-table-column prop="interest" label="利息" :formatter="intFt">
         </el-table-column>
       </el-table>
@@ -158,11 +183,13 @@ export default {
         rate: 1,
         lprY: "oneY",
         lprArr: [],
-        // 计息口径：默认值与历史标准计息完全等价（ACT/365 + 含截止日 + 单利）
+        // 计息口径：默认值与历史标准计息完全等价（ACT/365 + 含截止日 + 单利 + 倍率）
         options: {
           convention: "ACT/365",
           includeEndDate: true,
           interestType: "simple",
+          rateMode: "multiplier",
+          spreadBp: 0,
         },
       },
       // 计算说明书选填的案件首部信息
@@ -369,6 +396,15 @@ export default {
     // 载入历史方案：还原表单与分段快照；完整 trace 不入库，出具说明书前需重算
     onLoadScheme(scheme) {
       this.formData = { ...this.formData, ...JSON.parse(JSON.stringify(scheme.form)) };
+      // 旧快照无利率方式字段，归一化为倍率默认值。
+      // 仅以快照自身 options 为准，避免合并到当前会话残留的加点设置，保证历史案件严格等价回显。
+      const snapshotOptions = (scheme.form && scheme.form.options) || {};
+      this.formData.options = {
+        ...this.formData.options,
+        ...snapshotOptions,
+        rateMode: snapshotOptions.rateMode || "multiplier",
+        spreadBp: snapshotOptions.rateMode === "spread" ? snapshotOptions.spreadBp || 0 : 0,
+      };
       this.tableData = JSON.parse(JSON.stringify(scheme.segments));
       this.lastResult = null;
       this.reconcileReport = null;
@@ -475,6 +511,13 @@ export default {
     },
     intFt(row) {
       return this.round(row.interest, 3);
+    },
+    // 利率列：倍率模式维持原始 LPR 报价展示；加点模式展示执行利率（LPR±BP 后）
+    rateFt(row) {
+      if (this.formData.options.rateMode === "spread") {
+        return this.round(row.effectiveRate, 4);
+      }
+      return row.lpr;
     },
   },
 };
