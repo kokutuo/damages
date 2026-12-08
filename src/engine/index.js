@@ -106,6 +106,10 @@ export {
   ALLOCATION_ORDER,
   REPAYMENT_BASIS,
 } from "./repayment.js";
+export {
+  calcManualRepayment,
+  MANUAL_REPAYMENT_COMPONENTS,
+} from "./repaymentManual.js";
 
 /**
  * 高层入口：表单数据 + 利率数据 → 分段计息结果。

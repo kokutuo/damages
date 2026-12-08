@@ -85,7 +85,7 @@ export function allocatePayment(amount, balances) {
  * 在升序利率时间表中取某日适用的利率项（effectiveDate 不晚于该日的最后一项）。
  * @returns {object|undefined}
  */
-function pickRate(schedule, date) {
+export function pickRate(schedule, date) {
   let hit;
   for (const item of schedule) {
     if (dayjs(item.effectiveDate).isAfter(dayjs(date))) break;
@@ -99,7 +99,7 @@ function pickRate(schedule, date) {
  * 内部各利率子区间用半开区间计数，仅最末子区间采用 terminalInclusive。
  * @returns {{interest:number, segments:Array}}
  */
-function accrueOnPrincipal({
+export function accrueOnPrincipal({
   from,
   to,
   principal,
