@@ -73,6 +73,7 @@
         <el-form-item>
           <el-button @click="statutoryVisible = true">法定专项计息</el-button>
           <el-button @click="repaymentVisible = true">还款冲抵计算</el-button>
+          <el-button @click="manualRepaymentVisible = true">手动还款分段</el-button>
         </el-form-item>
         <el-divider content-position="left">本地案件库（数据不出端）</el-divider>
         <el-form-item>
@@ -139,6 +140,10 @@
       :meta="statementMeta"
       @open-statement="openRepaymentStatement"
     ></repayment-dialog>
+    <repayment-manual-dialog
+      :visible.sync="manualRepaymentVisible"
+      :timeline="mergedTimeline"
+    ></repayment-manual-dialog>
     <statement-dialog
       :visible.sync="specialStatementVisible"
       :statement="specialStatement"
@@ -166,13 +171,14 @@ import { calculateInterest, validateFormData, round, buildInterestStatement, rec
 import InterestStatementDialog from "./components/InterestStatementDialog.vue";
 import StatutoryCalcDialog from "./components/StatutoryCalcDialog.vue";
 import RepaymentDialog from "./components/RepaymentDialog.vue";
+import RepaymentManualDialog from "./components/RepaymentManualDialog.vue";
 import StatementDialog from "./components/StatementDialog.vue";
 import CaseLibraryDialog from "./components/CaseLibraryDialog.vue";
 import BatchCalcDialog from "./components/BatchCalcDialog.vue";
 
 export default {
   name: "App",
-  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog, StatementDialog, CaseLibraryDialog, BatchCalcDialog },
+  components: { InterestStatementDialog, StatutoryCalcDialog, RepaymentDialog, RepaymentManualDialog, StatementDialog, CaseLibraryDialog, BatchCalcDialog },
   data: function () {
     return {
       visible: false,
@@ -208,6 +214,8 @@ export default {
       // 法定专项计息 / 还款冲抵两个独立弹窗
       statutoryVisible: false,
       repaymentVisible: false,
+      // 手动还款分段（四分量录入）独立弹窗
+      manualRepaymentVisible: false,
       // 通用举证文书预览弹窗（专项 / 还款冲抵共用），含打印与导出 Word
       specialStatement: null,
       specialStatementVisible: false,
