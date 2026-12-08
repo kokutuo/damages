@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import {
   buildSegments,
   buildInterestStatement,
+  adaptStandardStatement,
   formatMoney,
   describeRateSource,
   describeRateKind,
   describeConvention,
   buildRateDataVersion,
   RATE_SOURCE,
+  RATE_MODE,
 } from "../src/engine/index.js";
 
 const EPS = 1e-9;
@@ -252,4 +254,93 @@ test("数据版本：标准模型未注入时 dataVersion 为 null；注入后�
   const labels = crossStmt.dataVersion.items.map((it) => it.label);
   assert.ok(labels.includes("LPR 数据版本"));
   assert.ok(labels.includes("央行基准利率数据版本"));
+});
+
+// ---------- 阶段 A：LPR±BP 加点模式文书 ----------
+
+function buildSpreadStatement(spreadBp = 50) {
+  const options = { rateMode: RATE_MODE.SPREAD, spreadBp };
+  const result = buildSimple({ options });
+  const { statement } = buildInterestStatement({
+    result,
+    form: { ...form, options },
+  });
+  return statement;
+}
+
+test("加点文书: 顶层记录利率方式，要素区用「利率方式/加点幅度」替换「利率倍率」", () => {
+  const statement = buildSpreadStatement(50);
+  assert.equal(statement.rateMode, RATE_MODE.SPREAD);
+  assert.equal(statement.spreadBp, 50);
+  const labels = statement.parameters.map((p) => p.label);
+  assert.ok(labels.includes("利率方式"));
+  assert.ok(labels.includes("加点幅度"));
+  assert.ok(!labels.includes("利率倍率"));
+  // 倍率项（1 项）被替换为两项，要素总数由 8 增至 9
+  assert.equal(labels.length, 9);
+  const byLabel = Object.fromEntries(
+    statement.parameters.map((p) => [p.label, p.value])
+  );
+  assert.equal(
+    byLabel["加点幅度"],
+    "+50 BP（执行利率 = 当期 LPR + 50/100）"
+  );
+});
+
+test("加点文书: 分段保留 LPR 报价，另列执行利率，算式为纯乘除（不含倍率连乘）", () => {
+  const statement = buildSpreadStatement(50);
+  const first = statement.segments[0];
+  // rateValue 仍是原始 LPR，供 STATEMENT_CONSISTENCY 比对；执行利率单列
+  assert.equal(first.rateValue, "3.45");
+  assert.equal(first.rateMode, RATE_MODE.SPREAD);
+  assert.equal(first.effectiveRate, 3.95);
+  assert.equal(first.rateDerivation, "3.45 + 50/100");
+  assert.equal(first.formula, "100000 × 19 × 3.95 / 365 / 100");
+  // 各段执行利率 = 当期 LPR + 0.50，随调息浮动
+  assert.deepEqual(
+    statement.segments.map((s) => s.effectiveRate),
+    [3.95, 4.05, 3.95]
+  );
+});
+
+test("加点文书: 负 BP 的要素文案与脚注使用减号，执行利率随之下浮", () => {
+  const statement = buildSpreadStatement(-50);
+  const byLabel = Object.fromEntries(
+    statement.parameters.map((p) => [p.label, p.value])
+  );
+  assert.ok(byLabel["加点幅度"].startsWith("-50 BP"));
+  assert.ok(byLabel["加点幅度"].includes("LPR - 50/100"));
+  assert.equal(statement.segments[0].effectiveRate, 2.95);
+  assert.equal(statement.segments[0].rateDerivation, "3.45 - 50/100");
+  assert.ok(
+    statement.footnotes.some(
+      (t) => t.includes("执行年利率") && t.includes("- 50/100")
+    )
+  );
+});
+
+test("适配器: 加点模式分段表列为 LPR/执行利率，单元格取执行利率数值", () => {
+  const statement = buildSpreadStatement(50);
+  const unified = adaptStandardStatement({ statement });
+  const table = unified.sections.find((s) => s.type === "table");
+  const colLabels = table.columns.map((c) => c.label);
+  assert.ok(colLabels.includes("LPR(%)"));
+  assert.ok(colLabels.includes("执行利率(%)"));
+  assert.ok(!colLabels.includes("倍率"));
+  // 首数据行（末行为合计）
+  const firstRow = table.rows[0];
+  assert.equal(firstRow.rateValue, "3.45");
+  assert.equal(firstRow.multiplierText, 3.95);
+});
+
+test("适配器: 倍率模式维持年利率/倍率两列，回归零变化", () => {
+  const result = buildSimple();
+  const { statement } = buildInterestStatement({ result, form });
+  const unified = adaptStandardStatement({ statement });
+  const table = unified.sections.find((s) => s.type === "table");
+  const colLabels = table.columns.map((c) => c.label);
+  assert.ok(colLabels.includes("年利率(%)"));
+  assert.ok(colLabels.includes("倍率"));
+  assert.ok(!colLabels.includes("执行利率(%)"));
+  assert.equal(table.rows[0].multiplierText, "× 1");
 });

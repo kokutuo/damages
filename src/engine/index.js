@@ -9,6 +9,12 @@ export { round } from "./number.js";
 export { selectApplicableLpr, mergeLPR, buildSegments } from "./lpr.js";
 export { validateFormData } from "./validation.js";
 export {
+  RATE_MODE,
+  DEFAULT_RATE_OPTIONS,
+  validateRateMode,
+  resolveEffectiveRate,
+} from "./rateMode.js";
+export {
   RATE_SOURCE,
   LPR_REFORM_DATE,
   mergeRateTimeline,

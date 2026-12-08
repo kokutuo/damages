@@ -128,6 +128,9 @@ export function buildInterestStatement({ result, form, meta = {} }) {
   const denominator = yearDenominator(convention);
   const interestType = trace.interestType || "simple";
   const multiplier = Number(trace.multiplier ?? form.rate ?? 1);
+  const rateMode = trace.rateMode || "multiplier";
+  const spreadBp = Number(trace.spreadBp ?? 0);
+  const isSpread = rateMode === "spread";
   const principal = Number(trace.principal ?? form.total);
 
   // trace 段按起算日建索引，供合并后的分段回溯利率公布日与复利算式
@@ -143,7 +146,9 @@ export function buildInterestStatement({ result, form, meta = {} }) {
     const formula =
       interestType === "compound" && traceSeg
         ? traceSeg.formula
-        : `${principal} × ${seg.days} × ${seg.lpr} × ${multiplier} / ${denominator} / 100`;
+        : isSpread
+          ? `${principal} × ${seg.days} × ${seg.effectiveRate} / ${denominator} / 100`
+          : `${principal} × ${seg.days} × ${seg.lpr} × ${multiplier} / ${denominator} / 100`;
     return {
       index: idx + 1,
       start: seg.start,
@@ -154,6 +159,9 @@ export function buildInterestStatement({ result, form, meta = {} }) {
       rateKindLabel: describeRateKind(source, trace.lprKind || form.lprY),
       rateSourceDate: traceSeg ? traceSeg.rateSourceDate : null,
       rateValue: String(seg.lpr),
+      rateMode,
+      effectiveRate: seg.effectiveRate,
+      rateDerivation: traceSeg ? traceSeg.rateDerivation : null,
       multiplier,
       formula,
       interest: seg.interest,
@@ -180,7 +188,15 @@ export function buildInterestStatement({ result, form, meta = {} }) {
       label: "适用利率档次",
       value: form.lprY === "fiveY" ? "五年期以上" : "一年期",
     },
-    { label: "利率倍率", value: `× ${multiplier}` },
+    ...(isSpread
+      ? [
+          { label: "利率方式", value: "加点 BP（固定点差，随 LPR 浮动）" },
+          {
+            label: "加点幅度",
+            value: `${spreadBp >= 0 ? "+" : "-"}${Math.abs(spreadBp)} BP（执行利率 = 当期 LPR ${spreadBp >= 0 ? "+" : "-"} ${Math.abs(spreadBp)}/100）`,
+          },
+        ]
+      : [{ label: "利率倍率", value: `× ${multiplier}` }]),
     { label: "计息惯例", value: describeConvention(convention) },
     {
       label: "截止日是否计入",
@@ -196,7 +212,9 @@ export function buildInterestStatement({ result, form, meta = {} }) {
     "利率来源：分段明细中已逐段标注适用利率的体系与公布日期；LPR 以全国银行间同业拆借中心授权公布的数据为准，贷款基准利率以中国人民银行公告为准。",
     interestType === "compound"
       ? "计算口径：复利按各段天数占全年的比例逐段计息，每段利息结转计入下段计息基数。"
-      : `计算口径：单利分段计息，单段利息 = 本金 × 计息天数 × 适用年利率（%）× 倍率 ÷ ${denominator} ÷ 100。`,
+      : isSpread
+        ? `计算口径：单利分段计息，单段利息 = 本金 × 计息天数 × 执行年利率（当期 LPR ${spreadBp >= 0 ? "+" : "-"} ${Math.abs(spreadBp)}/100，%）÷ ${denominator} ÷ 100。`
+        : `计算口径：单利分段计息，单段利息 = 本金 × 计息天数 × 适用年利率（%）× 倍率 ÷ ${denominator} ÷ 100。`,
     "舍入说明：金额按四舍五入保留两位小数展示，各段利息按未舍入数值累计后再统一舍入，故分段展示金额之和可能与合计存在 0.01 元以内的尾差。",
     "本说明书仅为利息计算过程的辅助说明，不构成法律意见，最终金额以人民法院生效裁判认定为准。",
   ];
@@ -211,6 +229,8 @@ export function buildInterestStatement({ result, form, meta = {} }) {
       title: "利息计算说明书",
       generatedAt: isBlank(meta.generatedAt) ? null : String(meta.generatedAt).trim(),
       case: caseInfo,
+      rateMode,
+      spreadBp,
       parameters,
       segments: statementSegments,
       totals: {
@@ -243,6 +263,7 @@ export function adaptStandardStatement({ statement, reconcileReport }) {
   sections.push({ heading: "一、计算要素", type: "params", items: statement.parameters || [] });
 
   // 二、分段计算明细
+  const spreadMode = statement.rateMode === "spread";
   const segColumns = [
     { key: "index", label: "序号", align: "center" },
     { key: "start", label: "起算日期" },
@@ -250,8 +271,12 @@ export function adaptStandardStatement({ statement, reconcileReport }) {
     { key: "days", label: "天数", align: "center" },
     { key: "rateSourceLabel", label: "利率来源" },
     { key: "rateSourceDateText", label: "公布日期" },
-    { key: "rateValue", label: "年利率(%)", align: "center" },
-    { key: "multiplierText", label: "倍率", align: "center" },
+    { key: "rateValue", label: spreadMode ? "LPR(%)" : "年利率(%)", align: "center" },
+    {
+      key: "multiplierText",
+      label: spreadMode ? "执行利率(%)" : "倍率",
+      align: "center",
+    },
     { key: "formula", label: "计算算式" },
     { key: "interestText", label: "利息(元)", align: "right" },
   ];
@@ -264,7 +289,7 @@ export function adaptStandardStatement({ statement, reconcileReport }) {
     rateSourceLabel: s.rateSourceLabel,
     rateSourceDateText: s.rateSourceDate || "—",
     rateValue: s.rateValue,
-    multiplierText: `× ${s.multiplier}`,
+    multiplierText: spreadMode ? s.effectiveRate : `× ${s.multiplier}`,
     formula: s.formula,
     interestText: s.interestText,
   }));

@@ -202,13 +202,34 @@ export function reconcileInterest({
   let recalculatedTotal = 0;
   let maxAbsDiff = 0;
   granular.forEach((seg, i) => {
+    // 优先用 trace 记录的执行年利率（覆盖加点 BP 模式）；
+    // 旧 trace 无该字段时回退到 报价×倍率，保持历史兼容
+    const hasEffective = Number.isFinite(Number(seg.effectiveRate));
+    const segRate = hasEffective
+      ? Number(seg.effectiveRate)
+      : Number(seg.rateValue) * Number(seg.multiplier);
+
+    // 利率内部一致性：基准报价 + 模式参数必须能推导出记录的执行利率。
+    // 仅篡改 rateValue 标注而保留 effectiveRate/利息时，此处与来源回查都会报警。
+    if (hasEffective) {
+      const mode = seg.rateMode || trace.rateMode || "multiplier";
+      const derived =
+        mode === "spread"
+          ? Number(seg.rateValue) + Number(seg.spreadBp) / 100
+          : Number(seg.rateValue) * Number(seg.multiplier);
+      if (!approxEqual(derived, Number(seg.effectiveRate))) {
+        recalcMismatches.push({
+          index: i + 1,
+          start: seg.start,
+          expected: derived,
+          actual: Number(seg.effectiveRate),
+          diff: Number(seg.effectiveRate) - derived,
+        });
+      }
+    }
+
     const expected =
-      (outstanding *
-        seg.days *
-        Number(seg.rateValue) *
-        Number(seg.multiplier)) /
-      denominator /
-      100;
+      (outstanding * seg.days * segRate) / denominator / 100;
     maxAbsDiff = Math.max(maxAbsDiff, Math.abs(seg.interest - expected));
     if (!approxEqual(expected, seg.interest)) {
       recalcMismatches.push({

@@ -22,6 +22,10 @@ import {
   yearFraction,
   isSupportedConvention,
 } from "./daycount.js";
+import {
+  RATE_MODE,
+  resolveEffectiveRate,
+} from "./rateMode.js";
 
 /** 第五百六十一条法定冲抵顺序（当事人无另外约定时的默认顺序）。 */
 export const ALLOCATION_ORDER = Object.freeze(["expense", "interest", "principal"]);
@@ -154,6 +158,8 @@ function accrueOnPrincipal({
  * @param {"oneY"|"fiveY"} [p.lprY="oneY"] 适用报价档次
  * @param {string} p.endDate 计息截止日，晚于该日的报价不纳入
  * @param {number} [p.multiplier=1] LPR 倍率，ratePct = 报价 × 倍率
+ * @param {"multiplier"|"spread"} [p.rateMode="multiplier"] 利率方式
+ * @param {number} [p.spreadBp=0] 加点 BP（spread 模式，ratePct = 报价 + BP/100）
  * @returns {Array<{effectiveDate:string, ratePct:number, rateSourceDate:string, source?:string}>} 升序
  */
 export function buildRepaymentRateSchedule({
@@ -161,13 +167,20 @@ export function buildRepaymentRateSchedule({
   lprY = "oneY",
   endDate,
   multiplier = 1,
+  rateMode = RATE_MODE.MULTIPLIER,
+  spreadBp = 0,
 }) {
   const m = Number(multiplier) > 0 ? Number(multiplier) : 1;
   return (timeline || [])
     .filter((item) => dayjs(item.date).isSameOrBefore(dayjs(endDate)))
     .map((item) => ({
       effectiveDate: item.date,
-      ratePct: Number(item[lprY]) * m,
+      ratePct: resolveEffectiveRate({
+        lpr: item[lprY],
+        rateMode,
+        multiplier: m,
+        spreadBp,
+      }),
       rateSourceDate: item.date,
       source: item.source,
     }))
