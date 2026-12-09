@@ -335,18 +335,46 @@ export default {
 <style scoped>
 .repay-wrap {
   display: flex;
-  gap: 20px;
-  align-items: flex-start;
+  gap: 22px;
+  align-items: stretch;
+  max-width: 1400px;
+  min-height: 100%;
+  margin: 0 auto;
+}
+
+.repay-input,
+.repay-output {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 20px 22px;
 }
 
 .repay-input {
-  flex: 0 0 460px;
-  max-width: 460px;
+  flex: 0 0 440px;
+  max-width: 440px;
 }
 
 .repay-output {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* 窄屏 / 平板竖屏：双栏改为上下堆叠，避免固定 440 输入栏溢出 */
+@media (max-width: 960px) {
+  .repay-wrap {
+    flex-direction: column;
+  }
+  .repay-input,
+  .repay-output {
+    flex: none;
+    max-width: none;
+    width: 100%;
+  }
+  .repay-output {
+    min-height: auto;
+  }
 }
 
 .list-block {

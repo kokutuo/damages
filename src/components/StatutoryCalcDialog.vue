@@ -7,6 +7,7 @@
     :close-on-click-modal="false"
     append-to-body
   >
+    <div class="statutory-shell">
     <!-- 三类专项共用的天数口径；均为固定利率整段计息，不涉及复利 -->
     <div class="shared-options">
       <span class="shared-label">计息口径：</span>
@@ -24,6 +25,8 @@
     <el-tabs v-model="activeTab">
       <!-- 一、迟延履行加倍部分债务利息 -->
       <el-tab-pane label="加倍债务利息" name="double">
+        <div class="tab-grid">
+        <div class="tab-form">
         <el-form :model="doubleForm" label-width="140px" class="calc-form">
           <el-form-item label="未清偿金钱债务(元)">
             <el-input v-model="doubleForm.principal" type="number"></el-input>
@@ -50,6 +53,8 @@
             <el-button type="primary" @click="calcDouble">计算加倍利息</el-button>
           </el-form-item>
         </el-form>
+        </div>
+        <div class="tab-result">
         <el-alert
           v-if="doubleError"
           :title="doubleError"
@@ -75,14 +80,18 @@
           </el-descriptions-item>
           <el-descriptions-item label="法律依据">{{ doubleResult.legalBasis }}</el-descriptions-item>
         </el-descriptions>
-        <div class="stmt-actions">
+        <div v-if="doubleResult" class="stmt-actions">
           <el-button type="success" icon="el-icon-document" @click="genDoubleStatement">生成举证说明书</el-button>
         </div>
         <p class="tip-note">注：本功能仅计算加倍部分，一般债务利息请在主页面分段计算，两者并列、不相加。</p>
+        </div>
+        </div>
       </el-tab-pane>
 
       <!-- 二、民间借贷四倍 LPR 保护上限 -->
       <el-tab-pane label="民间借贷四倍LPR上限" name="cap">
+        <div class="tab-grid">
+        <div class="tab-form">
         <el-form :model="capForm" label-width="140px" class="calc-form">
           <el-form-item label="合同成立日期">
             <el-date-picker
@@ -121,6 +130,8 @@
             <el-button type="primary" @click="calcCap">计算保护上限</el-button>
           </el-form-item>
         </el-form>
+        </div>
+        <div class="tab-result">
         <el-alert
           v-if="capError"
           :title="capError"
@@ -176,10 +187,14 @@
             <el-button type="success" icon="el-icon-document" @click="genCapStatement">生成举证说明书</el-button>
           </div>
         </template>
+        </div>
+        </div>
       </el-tab-pane>
 
       <!-- 三、买卖合同逾期付款加计 -->
       <el-tab-pane label="买卖合同逾期加计" name="sales">
+        <div class="tab-grid">
+        <div class="tab-form">
         <el-form :model="salesForm" label-width="140px" class="calc-form">
           <el-form-item label="逾期未付价款(元)">
             <el-input v-model="salesForm.principal" type="number"></el-input>
@@ -222,6 +237,8 @@
             <el-button type="primary" @click="calcSales">计算逾期利息</el-button>
           </el-form-item>
         </el-form>
+        </div>
+        <div class="tab-result">
         <el-alert
           v-if="salesError"
           :title="salesError"
@@ -250,12 +267,15 @@
           </el-descriptions-item>
           <el-descriptions-item label="法律依据">{{ salesResult.legalBasis }}</el-descriptions-item>
         </el-descriptions>
-        <div class="stmt-actions">
+        <div v-if="salesResult" class="stmt-actions">
           <el-button type="success" icon="el-icon-document" @click="genSalesStatement">生成举证说明书</el-button>
         </div>
         <p class="tip-note">注：违约行为发生在 2019-08-19 及之前的，适用央行贷款基准利率旧规则，本功能不支持。</p>
+        </div>
+        </div>
       </el-tab-pane>
     </el-tabs>
+    </div>
 
     <div slot="footer" class="dialog-footer">
       <el-button @click="dialogVisible = false">关闭</el-button>
@@ -450,15 +470,47 @@ export default {
 </script>
 
 <style scoped>
+.statutory-shell {
+  display: flex;
+  flex-direction: column;
+  max-width: 1320px;
+  min-height: 100%;
+  margin: 0 auto;
+}
+
+/* 打通 el-tabs 内部高度链路（全程 flex 拉伸，不依赖百分比高度），使卡片等高填满 body */
+.statutory-shell >>> .el-tabs {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.statutory-shell >>> .el-tabs__content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.statutory-shell >>> .el-tab-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .shared-options {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
-  padding: 12px 16px;
-  margin-bottom: 8px;
-  background: #f7f8fa;
-  border-radius: 6px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .shared-label {
@@ -473,18 +525,70 @@ export default {
   color: #4e5969;
 }
 
+/* 每个 tab：左录入 / 右结果，宽屏双栏，窄屏堆叠；stretch 使两卡等高填满 body */
+.tab-grid {
+  display: flex;
+  gap: 22px;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.tab-form,
+.tab-result {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 20px 22px;
+}
+
+.tab-form {
+  flex: 0 0 420px;
+  max-width: 420px;
+}
+
+.tab-result {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 320px;
+}
+
 .calc-form {
-  max-width: 560px;
+  max-width: none;
 }
 
 .result-alert {
-  max-width: 720px;
-  margin: 8px 0 16px;
+  margin: 0 0 16px;
 }
 
 .result-box {
-  max-width: 760px;
+  width: 100%;
   margin-bottom: 18px;
+}
+
+/* 窄屏 / 平板竖屏：左右分栏改为上下堆叠，解除固定高度链避免内容裁切 */
+@media (max-width: 960px) {
+  .statutory-shell >>> .el-tabs,
+  .statutory-shell >>> .el-tabs__content,
+  .statutory-shell >>> .el-tab-pane {
+    flex: none;
+    display: block;
+    min-height: 0;
+  }
+  .tab-grid {
+    flex: none;
+    flex-direction: column;
+  }
+  .tab-form,
+  .tab-result {
+    flex: none;
+    max-width: none;
+    width: 100%;
+  }
+  .tab-result {
+    min-height: auto;
+  }
 }
 
 .money-strong {
@@ -496,7 +600,7 @@ export default {
 .tip-note {
   color: #86909c;
   font-size: 12px;
-  max-width: 760px;
+  margin: 4px 0 0;
 }
 
 .stmt-actions {
