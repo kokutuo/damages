@@ -111,6 +111,10 @@
             class="basis-alert"
           ></el-alert>
 
+          <div class="stmt-actions">
+            <el-button type="success" icon="el-icon-document" @click="genStatement">生成举证说明书</el-button>
+          </div>
+
           <el-descriptions title="三费汇总" :column="2" border size="small" class="result-box">
             <el-descriptions-item label="债权本金(元)">{{ fmtMoney(result.summary.principal) }}</el-descriptions-item>
             <el-descriptions-item label="合计应计(元)">
@@ -214,6 +218,7 @@ import {
   calcPenaltyCompound,
   buildRepaymentRateSchedule,
   reconcilePenaltyCompound,
+  buildPenaltyCompoundStatement,
 } from "../engine";
 
 export default {
@@ -227,6 +232,11 @@ export default {
     timeline: {
       type: Array,
       default: () => [],
+    },
+    // 案件首部信息与生成日期，由父组件统一注入
+    meta: {
+      type: Object,
+      default: () => ({}),
     },
   },
   data() {
@@ -295,6 +305,25 @@ export default {
       if (!this.result) return;
       this.reconcileReport = reconcilePenaltyCompound({ result: this.result });
     },
+    // 先以当前结果独立反向核对，再构建统一文书模型，交由父组件打开预览（预览内可打印 / 导出 Word）
+    genStatement() {
+      if (!this.result) return;
+      const report = reconcilePenaltyCompound({
+        result: this.result,
+        meta: { reconciledAt: this.meta.generatedAt },
+      });
+      if (report.ok) this.reconcileReport = report;
+      const built = buildPenaltyCompoundStatement({
+        result: this.result,
+        reconcileReport: report.ok ? report : null,
+        meta: this.meta,
+      });
+      if (!built.ok) {
+        this.$message.error(built.message || "生成举证说明书失败");
+        return;
+      }
+      this.$emit("open-statement", built.statement);
+    },
     fmtMoney(v) {
       return Number(v).toLocaleString("zh-CN", {
         minimumFractionDigits: 2,
@@ -346,6 +375,10 @@ export default {
 
 .basis-alert {
   margin-bottom: 12px;
+}
+
+.stmt-actions {
+  margin: 0 0 14px;
 }
 
 .result-box {

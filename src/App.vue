@@ -148,6 +148,8 @@
     <penalty-compound-dialog
       :visible.sync="penaltyCompoundVisible"
       :timeline="mergedTimeline"
+      :meta="statementMeta"
+      @open-statement="openPenaltyStatement"
     ></penalty-compound-dialog>
     <statement-dialog
       :visible.sync="specialStatementVisible"
@@ -269,6 +271,7 @@ export default {
       this.statementReturnTo = null;
       if (to === "statutory") this.statutoryVisible = true;
       else if (to === "repayment") this.repaymentVisible = true;
+      else if (to === "penalty") this.penaltyCompoundVisible = true;
     },
   },
   mounted() {
@@ -378,6 +381,12 @@ export default {
       this.specialStatement = statement;
       this.statementReturnTo = "repayment";
       this.repaymentVisible = false;
+      this.specialStatementVisible = true;
+    },
+    openPenaltyStatement(statement) {
+      this.specialStatement = statement;
+      this.statementReturnTo = "penalty";
+      this.penaltyCompoundVisible = false;
       this.specialStatementVisible = true;
     },
 
