@@ -284,6 +284,20 @@ test("trace 标记 kind=penalty_compound 且记录费用开关与罚息因子", 
   assert.deepEqual(r.trace.charge, { interest: true, penalty: true, compound: true });
   assert.equal(r.trace.penaltyFactor, 1.5);
   assert.equal(r.trace.overdueStartDate, "2024-02-01");
+  // 记录实际引用的利率体系（去重保序），供举证文书数据版本附录裁剪
+  assert.deepEqual(r.trace.rateSources, ["lpr"]);
+});
+
+test("trace.rateSources：多体系时间表去重保序，缺 source 项被跳过", () => {
+  const mixedSchedule = [
+    { effectiveDate: "2023-12-20", ratePct: 4, source: "lpr" },
+    { effectiveDate: "2024-02-10", ratePct: 5, source: "benchmark" },
+    { effectiveDate: "2024-03-01", ratePct: 5.2 }, // 无 source，应跳过
+    { effectiveDate: "2024-03-10", ratePct: 5.1, source: "lpr" }, // 重复 lpr，去重
+  ];
+  const r = calc({ rateSchedule: mixedSchedule });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.trace.rateSources, ["lpr", "benchmark"]);
 });
 
 test("反向核对：三费全开结果全部检查通过（含复利跳过项为 0）", () => {

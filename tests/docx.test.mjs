@@ -15,11 +15,14 @@ import {
   calcSalesContractOverdueInterest,
   calcRepaymentAllocation,
   buildRepaymentRateSchedule,
+  calcPenaltyCompound,
+  reconcilePenaltyCompound,
   buildInterestStatement,
   buildDoubleDebtStatement,
   buildLprCapStatement,
   buildSalesOverdueStatement,
   buildRepaymentStatement,
+  buildPenaltyCompoundStatement,
   buildStatementDocument,
   reconcileInterest,
   adaptStandardStatement,
@@ -151,6 +154,41 @@ test("docx：还款冲抵文书渲染三表与冲抵顺序", async () => {
   }
 });
 
+test("docx：三费组合文书渲染三费分列、复利周期与反向核对", async () => {
+  const schedule = [
+    { effectiveDate: "2023-12-20", ratePct: 4, rateSourceDate: "2023-12-20", source: "lpr" },
+  ];
+  const r = calcPenaltyCompound({
+    principal: 100000,
+    startDate: "2024-01-01",
+    endDate: "2024-03-31",
+    rateSchedule: schedule,
+    charge: { interest: true, penalty: true, compound: true },
+    overdueStartDate: "2024-02-01",
+  });
+  const rec = reconcilePenaltyCompound({ result: r, meta: { reconciledAt: "2024-04-01" } });
+  const st = buildPenaltyCompoundStatement({ result: r, reconcileReport: rec, meta: META }).statement;
+  const buf = await statementToDocxBuffer(st);
+  assert.ok(buf.length > 5000, "docx 体积应合理");
+  const xml = documentXml(buf);
+  for (const s of [
+    "罚息、复利、正常利息组合计算说明书",
+    "一、计算要素",
+    "三费汇总",
+    "逐切片计息轨迹",
+    "按月结息周期与复利滚动",
+    "反向核对",
+    "说明与依据",
+    "逾期起始日",
+    "1.5",
+    "反向核对通过",
+    "不构成法律意见",
+  ]) {
+    assert.ok(xml.includes(s), `document.xml 应包含：${s}`);
+  }
+  assert.ok(buildStatementDocument(st));
+});
+
 test("docx：meta 全空时不渲染案件首部表与生成日期", async () => {
   const r = calcDoubleDebtInterest({ principal: 1000, startDate: "2024-01-01", endDate: "2024-01-31" });
   const st = buildDoubleDebtStatement({ result: r, meta: {} }).statement;
@@ -158,7 +196,6 @@ test("docx：meta 全空时不渲染案件首部表与生成日期", async () =>
   assert.ok(!xml.includes("申请人"), "无申请人时不应渲染首部表标签");
   assert.ok(!xml.includes("生成日期"), "无 generatedAt 时不应渲染生成日期");
 });
-
 test("docx：标准利息说明书经适配器导出，含合计/反向核对且不污染原模型", async () => {
   // 跨改革期基线：起息 2019-01-01、截止 2020-12-31、本金 10 万 → 731 天 / 8,227.95 元（6 段）
   const form = {

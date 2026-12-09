@@ -807,3 +807,244 @@ export function buildRepaymentStatement({ result, meta = {} }) {
     },
   };
 }
+
+/** 三费开关的兜底缺省（仅在 trace/summary 均缺失时使用，正常路径不会触发）。 */
+const DEFAULT_CHARGE_FALLBACK = Object.freeze({ interest: true, penalty: false, compound: false });
+
+/**
+ * S-EXT 阶段 C：罚息 / 复利 / 正常利息组合计算说明书（三费分列）。
+ * 输出与其他专项文书一致的统一 schema，供通用 StatementDialog 渲染与 docx 导出，
+ * 本层纯函数、零浏览器依赖，可在 Node 中直接单测。
+ *
+ * @param {object} params
+ * @param {object} params.result calcPenaltyCompound 的成功结果（含 summary/slices/compoundPeriods/trace）
+ * @param {object} [params.reconcileReport] reconcilePenaltyCompound 的结果（选填，传入则附反向核对章节）
+ * @param {object} [params.meta]
+ * @returns {{ok:true, statement:object} | {ok:false, code:string, message:string}}
+ */
+export function buildPenaltyCompoundStatement({ result, reconcileReport = null, meta = {} }) {
+  if (
+    !result ||
+    result.ok === false ||
+    !result.trace ||
+    result.trace.kind !== "penalty_compound"
+  ) {
+    return { ok: false, code: "INVALID_RESULT", message: "罚息/复利组合计算结果无效" };
+  }
+
+  const sm = result.summary;
+  const trace = result.trace;
+  const convention = trace.convention || "ACT/365";
+  const charge = trace.charge || sm.charge || DEFAULT_CHARGE_FALLBACK;
+  // 动态中文章节序号：数据版本附录无编号、反向核对表紧随其文本段，均不占用序号
+  const CN = ["一", "二", "三", "四", "五", "六", "七", "八"];
+  let secNo = 0;
+  const heading = (t) => `${CN[secNo++]}、${t}`;
+  const sections = [];
+
+  // 一、计算要素
+  const chargeText = [
+    `正常利息${charge.interest ? "（开）" : "（关）"}`,
+    `罚息${charge.penalty ? "（开）" : "（关）"}`,
+    `按月复利${charge.compound ? "（开）" : "（关）"}`,
+  ].join("；");
+  const parameters = [
+    { label: "债权本金（元）", value: formatMoney(sm.principal) },
+    { label: "起息日", value: sm.startDate },
+    { label: "截止日", value: sm.endDate },
+    { label: "计息惯例", value: describeConvention(convention) },
+    {
+      label: "截止日是否计入",
+      value: trace.includeEndDate === false ? "否（算头不算尾）" : "是（含截止日）",
+    },
+    { label: "计提费用", value: chargeText },
+    ...(charge.penalty
+      ? [
+          { label: "逾期起始日", value: sm.overdueStartDate || "—" },
+          { label: "罚息上浮比例", value: formatRate(sm.penaltyMarkup) },
+          { label: "罚息因子（1＋上浮）", value: formatRate(sm.penaltyFactor) },
+          { label: "逾期天数", value: `${sm.overdueDays} 天` },
+        ]
+      : []),
+    ...(charge.compound
+      ? [{ label: "按月结息周期数", value: `${sm.compoundPeriodCount} 个` }]
+      : []),
+    { label: "计息天数 / 切片数", value: `${sm.totalDays} 天 / ${sm.sliceCount} 段` },
+  ];
+  sections.push({ heading: heading("计算要素"), type: "params", items: parameters });
+
+  // 二、三费汇总（仅列示已开启的费用，关闭项不计提、不写入）
+  const summaryItems = [];
+  if (charge.interest) {
+    summaryItems.push({ label: "正常利息应计（元）", value: formatMoney(sm.normalInterest.accrued) });
+    summaryItems.push({ label: "正常利息未付（元）", value: formatMoney(sm.normalInterest.unpaid) });
+  }
+  if (charge.penalty) {
+    summaryItems.push({ label: "罚息应计（元）", value: formatMoney(sm.penaltyInterest.accrued) });
+    summaryItems.push({ label: "罚息未付（元）", value: formatMoney(sm.penaltyInterest.unpaid) });
+  }
+  if (charge.compound) {
+    summaryItems.push({ label: "复利应计（元）", value: formatMoney(sm.compoundInterest.accrued) });
+    summaryItems.push({ label: "复利未付（元）", value: formatMoney(sm.compoundInterest.unpaid) });
+  }
+  summaryItems.push({
+    label: "三费合计应计（元）",
+    value: formatMoney(sm.totalAccrued),
+    strong: true,
+  });
+  sections.push({ heading: heading("三费汇总"), type: "params", items: summaryItems });
+
+  // 三、逐切片计息轨迹（开启罚息时追加逾期标志与罚息算式/金额列）
+  const sliceColumns = [
+    { key: "index", label: "序号", align: "center" },
+    { key: "start", label: "起算日" },
+    { key: "end", label: "截止日" },
+    { key: "days", label: "天数", align: "center" },
+    { key: "ratePct", label: "执行利率(%)", align: "center" },
+  ];
+  if (charge.penalty) sliceColumns.push({ key: "overdueText", label: "逾期", align: "center" });
+  sliceColumns.push({ key: "formulaNormal", label: "正常利息算式" });
+  sliceColumns.push({ key: "normalInterestText", label: "正常利息(元)", align: "right" });
+  if (charge.penalty) {
+    sliceColumns.push({ key: "formulaPenaltyText", label: "罚息算式" });
+    sliceColumns.push({ key: "penaltyInterestText", label: "罚息(元)", align: "right" });
+  }
+  const sliceRows = result.slices.map((s) => ({
+    index: s.index,
+    start: s.start,
+    end: s.end,
+    days: s.days,
+    ratePct: formatRate(s.ratePct),
+    overdueText: s.isOverdue ? "逾期" : "—",
+    formulaNormal: s.formulaNormal,
+    normalInterestText: formatMoney(s.normalInterest),
+    formulaPenaltyText: s.formulaPenalty || "—",
+    penaltyInterestText: formatMoney(s.penaltyInterest),
+  }));
+  const totalRow = {
+    index: "合计",
+    start: "",
+    end: "",
+    days: sm.totalDays,
+    ratePct: "",
+    formulaNormal: "",
+    normalInterestText: formatMoney(sm.normalInterest.accrued),
+  };
+  if (charge.penalty) {
+    totalRow.overdueText = "";
+    totalRow.formulaPenaltyText = "";
+    totalRow.penaltyInterestText = formatMoney(sm.penaltyInterest.accrued);
+  }
+  sliceRows.push(totalRow);
+  sections.push({
+    heading: heading("逐切片计息轨迹"),
+    type: "table",
+    columns: sliceColumns,
+    rows: sliceRows,
+  });
+
+  // 四（仅开启复利）、按月结息周期与复利滚动
+  if (charge.compound && Array.isArray(result.compoundPeriods) && result.compoundPeriods.length) {
+    const periodColumns = [
+      { key: "index", label: "序号", align: "center" },
+      { key: "start", label: "周期起" },
+      { key: "end", label: "周期止" },
+      { key: "days", label: "天数", align: "center" },
+      { key: "uBeginText", label: "期首U(元)", align: "right" },
+      { key: "normalText", label: "本期正常利息(元)", align: "right" },
+      { key: "compoundText", label: "本期复利(元)", align: "right" },
+      { key: "uEndText", label: "期末U(元)", align: "right" },
+    ];
+    const periodRows = result.compoundPeriods.map((p) => ({
+      index: p.index,
+      start: p.start,
+      end: p.end,
+      days: p.days,
+      uBeginText: formatMoney(p.uBegin),
+      normalText: formatMoney(p.normalInterest),
+      compoundText: formatMoney(p.compoundInterest),
+      uEndText: formatMoney(p.uEnd),
+    }));
+    const periodDays = result.compoundPeriods.reduce((sum, p) => sum + p.days, 0);
+    const periodNormal = result.compoundPeriods.reduce((sum, p) => sum + p.normalInterest, 0);
+    const periodCompound = result.compoundPeriods.reduce((sum, p) => sum + p.compoundInterest, 0);
+    periodRows.push({
+      index: "合计",
+      start: "",
+      end: "",
+      days: periodDays,
+      uBeginText: "",
+      normalText: formatMoney(periodNormal),
+      compoundText: formatMoney(periodCompound),
+      uEndText: "",
+    });
+    sections.push({
+      heading: heading("按月结息周期与复利滚动"),
+      type: "table",
+      columns: periodColumns,
+      rows: periodRows,
+    });
+  }
+
+  // 反向核对（文本段占一个编号，紧随的核对表无独立编号）
+  if (reconcileReport && reconcileReport.ok !== false) {
+    const r = reconcileReport;
+    const rsum = r.summary || {};
+    const verdictLine = r.passed
+      ? `反向核对通过：${rsum.passedChecks} 项检查全部一致（共 ${rsum.totalChecks} 项，跳过 ${rsum.skippedChecks} 项）；独立复算 ${rsum.sliceCount} 个切片、${rsum.compoundPeriodCount} 个结息周期。`
+      : `反向核对发现 ${rsum.failedChecks} 项不一致，请以下表标注项为准复核。`;
+    const lines = [verdictLine];
+    if (r.reconciledAt) lines.push(`核对日期：${r.reconciledAt}`);
+    sections.push({ heading: heading("反向核对"), type: "text", lines });
+    const checkColumns = [
+      { key: "label", label: "核对项" },
+      { key: "status", label: "结论", align: "center" },
+      { key: "detail", label: "说明" },
+    ];
+    const checkRows = (r.checks || []).map((c) => ({
+      label: c.label,
+      status: c.skipped ? "跳过" : c.passed ? "通过" : "不一致",
+      detail: (c.details && c.details[0]) || "",
+    }));
+    sections.push({ type: "table", columns: checkColumns, rows: checkRows });
+  }
+
+  // 说明与依据（末章，数据版本附录将插在它之前）
+  const footnotes = [
+    "三费分列口径：正常利息、罚息、按月复利分别计提、各自列示，互不叠加、不相互回灌。",
+    `正常利息：对全部计息区间按执行利率以单利计提，单段利息 = 本金 × 天数 × 执行利率（%）÷ ${yearDenominator(
+      convention
+    )} ÷ 100。`,
+    ...(charge.penalty
+      ? [
+          `罚息：仅对逾期段（自 ${sm.overdueStartDate} 起，共 ${sm.overdueDays} 天）计提，罚息利率 = 执行利率 × ${formatRate(
+            sm.penaltyFactor
+          )}（上浮 ${formatRate(sm.penaltyMarkup)}），与正常利息并列、不在其之上叠加。`,
+        ]
+      : []),
+    ...(charge.compound
+      ? [
+          "按月复利：结息周期取起息日每月对日，每期复利 = 期首应付未付正常利息余额 U × 期内Σ（年化分数 × 执行利率/100）；罚息与复利本身均不进入复利基数，末期 U 恒等于正常利息累计。",
+        ]
+      : []),
+    "舍入说明：金额按四舍五入保留两位小数展示，各类费用按未舍入数值累计后再统一舍入，故分项展示金额之和可能与合计存在 0.01 元以内尾差。",
+    DISCLAIMER_FOOTNOTE,
+  ];
+  sections.push({ heading: heading("说明与依据"), type: "text", lines: footnotes });
+
+  // 数据版本附录：按 trace 实际引用的利率体系裁剪，无编号，插在末章「说明与依据」之前
+  const usedSources = Array.isArray(trace.rateSources) ? trace.rateSources : [];
+  const dataVersionSection = buildDataVersionSection(meta.dataVersion, usedSources);
+  if (dataVersionSection) sections.splice(sections.length - 1, 0, dataVersionSection);
+
+  return {
+    ok: true,
+    statement: {
+      title: "罚息、复利、正常利息组合计算说明书",
+      generatedAt: generatedAtOf(meta),
+      case: buildCaseInfo(meta),
+      sections,
+      footnotes,
+    },
+  };
+}

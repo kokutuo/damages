@@ -50,6 +50,7 @@ export {
   buildLprCapStatement,
   buildSalesOverdueStatement,
   buildRepaymentStatement,
+  buildPenaltyCompoundStatement,
   adaptStandardStatement,
   formatMoney,
   formatRate,

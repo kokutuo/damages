@@ -12,10 +12,13 @@ import {
   calcSalesContractOverdueInterest,
   calcRepaymentAllocation,
   buildRepaymentRateSchedule,
+  calcPenaltyCompound,
+  reconcilePenaltyCompound,
   buildDoubleDebtStatement,
   buildLprCapStatement,
   buildSalesOverdueStatement,
   buildRepaymentStatement,
+  buildPenaltyCompoundStatement,
   buildRateDataVersion,
 } from "../src/engine/index.js";
 
@@ -312,3 +315,126 @@ function formatCheck(n) {
   const [i, d] = fixed.split(".");
   return `${i.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${d}`;
 }
+
+// ===== S-EXT 阶段 C：罚息 / 复利 / 正常利息组合说明书 =====
+
+const PC_FLAT_SCHEDULE = [
+  { effectiveDate: "2023-12-20", ratePct: 4, rateSourceDate: "2023-12-20", source: "lpr" },
+];
+
+function calcPC(overrides = {}) {
+  return calcPenaltyCompound({
+    principal: 100000,
+    startDate: "2024-01-01",
+    endDate: "2024-03-31",
+    rateSchedule: PC_FLAT_SCHEDULE,
+    ...overrides,
+  });
+}
+
+test("三费组合文书：三费全开时要素/汇总/切片/复利周期/反向核对/依据齐全", () => {
+  const r = calcPC({
+    charge: { interest: true, penalty: true, compound: true },
+    overdueStartDate: "2024-02-01",
+  });
+  assert.equal(r.ok, true);
+  const rec = reconcilePenaltyCompound({ result: r, meta: { reconciledAt: "2024-04-01" } });
+  assert.equal(rec.passed, true);
+
+  const built = buildPenaltyCompoundStatement({
+    result: r,
+    reconcileReport: rec,
+    meta: META_WITH_DV,
+  });
+  assert.equal(built.ok, true);
+  const st = built.statement;
+  assert.equal(st.title, "罚息、复利、正常利息组合计算说明书");
+  assert.equal(st.case.claimant, "张三");
+  assert.equal(st.generatedAt, "2024-07-01");
+
+  const text = flattenText(st);
+  // 三费金额均进入文书
+  assert.ok(text.includes(formatCheck(r.summary.normalInterest.accrued)));
+  assert.ok(text.includes(formatCheck(r.summary.penaltyInterest.accrued)));
+  assert.ok(text.includes(formatCheck(r.summary.compoundInterest.accrued)));
+  assert.ok(text.includes(formatCheck(r.summary.totalAccrued)));
+  assert.ok(text.includes("逾期"));
+  assert.ok(text.includes("1.5"), "应含罚息因子 1.5");
+
+  // 编号章节齐全（反向核对文本段占编号，核对表无编号）
+  const headings = st.sections.map((s) => s.heading).filter(Boolean);
+  for (const key of ["计算要素", "三费汇总", "逐切片计息轨迹", "按月结息周期与复利滚动", "反向核对", "说明与依据"]) {
+    assert.ok(headings.some((h) => h.includes(key)), `缺少章节：${key}`);
+  }
+
+  // 切片表含罚息列
+  const sliceSec = st.sections.find((s) => s.heading && s.heading.includes("逐切片"));
+  const colKeys = sliceSec.columns.map((c) => c.key);
+  assert.ok(colKeys.includes("overdueText"));
+  assert.ok(colKeys.includes("formulaPenaltyText"));
+  assert.ok(colKeys.includes("penaltyInterestText"));
+  // 切片行数 = 切片数 + 合计行
+  assert.equal(sliceSec.rows.length, r.slices.length + 1);
+
+  // 反向核对表行数 = checks 数（无 heading 的 table 段，首列 key=label）
+  const recTable = st.sections.find(
+    (s) => s.type === "table" && s.columns && s.columns[0].key === "label"
+  );
+  assert.ok(recTable);
+  assert.equal(recTable.rows.length, rec.checks.length);
+  assert.ok(flattenText(st).includes("核对日期：2024-04-01"));
+
+  // 数据版本附录仅 LPR，且位于末章「说明与依据」之前
+  const dv = findDataVersionSection(st);
+  assert.ok(dv && dv.type === "params");
+  assert.equal(dv.items.length, 1);
+  assert.equal(dv.items[0].label, "LPR 数据版本");
+  const idx = st.sections.findIndex((s) => s.heading === DV_HEADING);
+  assert.ok(st.sections[idx + 1].heading.includes("说明与依据"));
+});
+
+test("三费组合文书：仅正常利息时无罚息列/复利章节/反向核对，序号连续", () => {
+  const r = calcPC();
+  const built = buildPenaltyCompoundStatement({ result: r, meta: META });
+  assert.equal(built.ok, true);
+  const st = built.statement;
+  const headings = st.sections.map((s) => s.heading).filter(Boolean);
+  assert.deepEqual(headings, [
+    "一、计算要素",
+    "二、三费汇总",
+    "三、逐切片计息轨迹",
+    "四、说明与依据",
+  ]);
+  // 切片表无逾期/罚息列
+  const sliceSec = st.sections.find((s) => s.heading && s.heading.includes("逐切片"));
+  const colKeys = sliceSec.columns.map((c) => c.key);
+  assert.ok(!colKeys.includes("overdueText"));
+  assert.ok(!colKeys.includes("penaltyInterestText"));
+  // 未传 reconcileReport：无反向核对章节
+  assert.ok(!headings.some((h) => h.includes("反向核对")));
+  // 无 dataVersion：无附录
+  assert.equal(findDataVersionSection(st), null);
+});
+
+test("三费组合文书：结果无效返回错误码", () => {
+  assert.equal(buildPenaltyCompoundStatement({ result: { ok: false } }).ok, false);
+  assert.equal(
+    buildPenaltyCompoundStatement({ result: { ok: true, trace: { kind: "other" } } }).ok,
+    false
+  );
+});
+
+test("三费组合文书：数据版本附录按 trace.rateSources 裁剪，跨体系两块齐全", () => {
+  const mixed = [
+    { effectiveDate: "2023-12-20", ratePct: 4, source: "lpr" },
+    { effectiveDate: "2024-02-10", ratePct: 5, source: "benchmark" },
+  ];
+  const r = calcPC({ rateSchedule: mixed });
+  assert.deepEqual(r.trace.rateSources, ["lpr", "benchmark"]);
+  const st = buildPenaltyCompoundStatement({ result: r, meta: META_WITH_DV }).statement;
+  const dv = findDataVersionSection(st);
+  assert.ok(dv);
+  const labels = dv.items.map((it) => it.label);
+  assert.ok(labels.includes("LPR 数据版本"));
+  assert.ok(labels.includes("央行基准利率数据版本"));
+});

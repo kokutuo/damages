@@ -210,7 +210,8 @@ export function calcPenaltyCompound({
       includeEndDate: isLast ? calcOptions.includeEndDate : false,
     };
     const days = countDays(cur, nxt, sliceOptions);
-    const rate = pickRate(schedule, cur).ratePct;
+    const picked = pickRate(schedule, cur);
+    const rate = picked.ratePct;
     const fraction = days / denom;
     const isOverdue = Boolean(
       overdue && !dayjs(cur).isBefore(dayjs(overdue))
@@ -234,6 +235,7 @@ export function calcPenaltyCompound({
       end: nxt,
       days,
       ratePct: rate,
+      source: picked.source || null,
       beginningPrincipal: P,
       isOverdue,
       normalInterest,
@@ -324,6 +326,11 @@ export function calcPenaltyCompound({
     totalOutstanding: totalAccrued,
   };
 
+  // 记录本次计息实际引用的利率体系（按切片真正命中的利率项去重保序），
+  // 供举证文书数据版本附录裁剪；仅作事实记录，不参与任何计算。
+  // 不从完整 schedule 收集，避免把早于起息日、未被任何切片采用的体系误计入。
+  const rateSources = [...new Set(slices.map((s) => s.source).filter(Boolean))];
+
   const trace = {
     kind: "penalty_compound",
     convention,
@@ -332,6 +339,7 @@ export function calcPenaltyCompound({
     overdueStartDate: overdue,
     penaltyMarkup: markup,
     penaltyFactor,
+    rateSources,
     sliceCount: slices.length,
     compoundPeriodCount: compoundPeriods.length,
     formula:
